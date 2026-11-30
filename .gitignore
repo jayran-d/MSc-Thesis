@@ -226,3 +226,5 @@ __marimo__/
 
 #Custom
 demos/
+**/debugging/
+**/scripts/
