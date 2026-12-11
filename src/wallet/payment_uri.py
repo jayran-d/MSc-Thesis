@@ -1,5 +1,3 @@
-import re
-
 from decimal import Decimal
 from urllib.parse import urlparse, parse_qs
 

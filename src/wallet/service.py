@@ -1,66 +1,100 @@
 from bitcoinlib.wallets import Wallet, wallet_create_or_open, WalletTransaction
-from debugging.wallet_debug import print_transaction, print_utxo_stats
+from debugging.wallet_debug import print_utxo_stats
+
 
 class WalletService:
 
-    def __init__(self, wallet_name: str, network: str):
+    def __init__(self, wallet_name: str, network: str, allow_mainnet: bool = False, keys: str = ""):
         self.wallet_name = wallet_name
         self.network = network
-        self.wallet: Wallet = wallet_create_or_open(wallet_name, network=network, witness_type="segwit")
+        self.allow_mainnet = allow_mainnet
+
+        self.wallet: Wallet = wallet_create_or_open(wallet_name, keys=keys, network=network, witness_type="segwit")
+
+        if self.wallet.network.name != self.network:
+            raise RuntimeError("Wallet network mismatch.")
 
     def get_receiving_address(self):
         return self.wallet.get_key().address
-        
-    def synchronize(self):
-        # print("Scanning wallet...")
-        self.wallet.scan()
-        # print("Wallet scan complete.")
 
-        # print("Updating UTXOs...")
+    def synchronize(self):
+        self.wallet.scan()
         self.wallet.utxos_update()
-        # print("UTXOs updated.")
 
         print(f"\nWallet balance: {self.wallet.balance(as_string=True)}")
 
     def get_utxos(self):
-        
+
         utxos = self.wallet.utxos()
-        
+
         print_utxo_stats(utxos)
-        
+
         return utxos
-    
+
     def get_balance(self, refresh: bool = False) -> int:
 
         if refresh:
             self.synchronize()
 
         return self.wallet.balance()
-    
+
     def prepare_payment(self, recipient_address: str, amount_sats: int):
-        
+
         if amount_sats <= 0:
             raise ValueError("Payment amount must be positive.")
 
         self.synchronize()
-            
-        transaction = self.wallet.transaction_create(output_arr=[(recipient_address, amount_sats)],network=self.network)
-            
+
+        transaction = self.wallet.transaction_create(output_arr=[(recipient_address, amount_sats)], network=self.network, min_confirms=1)
+
         return transaction
-    
-    def execute_payment(self, transaction: WalletTransaction, *, approved: bool = False):
+
+    def execute_payment(self, transaction: WalletTransaction, *, approved: bool = False, max_fee_sats: int = 1000, max_total_sats: int | None = None):
 
         # Verify that the payment has been explicitly approved
         if approved is not True:
             raise PermissionError("Payment has not been approved.")
 
-        # Only allow Testnet4 payments for now
-        if transaction.network.name != "testnet4":
-            raise RuntimeError("Only Testnet4 payments are allowed.")
+        # Verify wallet ownership
+        if transaction.hdwallet is not self.wallet:
+            raise RuntimeError("Transaction does not belong to this wallet.")
+
+        # Verify network
+        if transaction.network.name != self.network:
+            raise RuntimeError("Transaction network mismatch.")
+
+        if self.network not in ("bitcoin", "testnet4"):
+            raise RuntimeError("Unsupported payment network.")
+
+        # Mainnet protection
+        if self.network == "bitcoin" and not self.allow_mainnet:
+            raise PermissionError("Mainnet payments are disabled.")
 
         # Prevent broadcasting the same transaction object again
         if transaction.pushed:
             raise RuntimeError("Transaction has already been broadcast.")
+
+        # Calculate transaction fee
+        total_inputs = sum(i.value for i in transaction.inputs)
+        total_outputs = sum(o.value for o in transaction.outputs)
+
+        fee = total_inputs - total_outputs
+
+        if not 0 <= fee <= max_fee_sats:
+            raise RuntimeError("Transaction fee exceeds permitted limits.")
+
+        # Check mainnet spending limit
+        if self.network == "bitcoin":
+
+            if max_total_sats is None or max_total_sats <= 0:
+                raise PermissionError("A positive mainnet spending limit is required.")
+
+            wallet_addresses = set(self.wallet.addresslist())
+
+            payment_amount = sum(o.value for o in transaction.outputs if o.address not in wallet_addresses)
+
+            if payment_amount + fee > max_total_sats:
+                raise PermissionError("Transaction exceeds permitted spending limit.")
 
         # Sign the transaction
         transaction.sign()
@@ -73,10 +107,6 @@ class WalletService:
         transaction.send(broadcast=True)
 
         if not transaction.pushed:
-            raise RuntimeError(
-                f"Broadcast outcome uncertain: {transaction.error}. "
-                "Check transaction status before retrying."
-            )
+            raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.")
 
         return transaction.txid
-

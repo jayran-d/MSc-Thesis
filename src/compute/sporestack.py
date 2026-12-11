@@ -4,6 +4,8 @@ from pydantic import TypeAdapter
 
 from .models import *
 
+from debugging.api_debug import print_api_response
+
 BASE_URL = "https://api.sporestack.com"
 
 GET_REQ = "GET"
@@ -15,9 +17,10 @@ class SporeStackError(RuntimeError):
 
 class SSClient:
 
-    def __init__(self, token: str | None = None) -> None:
+    def __init__(self, token: str | None = None, debug: bool = False) -> None:
         self.base_url = BASE_URL
         self.token = token
+        self.debug = debug
         self.session = requests.Session()
         self.servers = {}
         
@@ -26,16 +29,22 @@ class SSClient:
     # ========================================================
 
     def _request(self, method: str, endpoint: str, **kwargs):
+
         url = f"{self.base_url}{endpoint}"
 
         try:
             response = self.session.request(method=method, url=url, timeout=30, **kwargs)
-        except requests.RequestException:
-            raise SporeStackError(f"{method} request failed.") from None
+        except requests.RequestException as e:
+            raise SporeStackError(f"{method} request failed: {e}") from None
+
+        if self.debug:
+            print_api_response(method, endpoint, response)
 
         if not 200 <= response.status_code < 300:
             raise SporeStackError(f"{method} request failed ({response.status_code}): {response.text}")
 
+        if response.status_code == 204 or not response.content:
+            return None
 
         try:
             return response.json()
@@ -43,7 +52,8 @@ class SSClient:
             raise SporeStackError("SporeStack returned an invalid JSON response.") from None
 
     def _get_token(self) -> str:
-        
+        if not self.token:
+            raise SporeStackError("No SporeStack token configured.")
         return self.token
 
     def set_token(self, token: str) -> None:
@@ -86,15 +96,20 @@ class SSClient:
 
         return TokenInvoice.model_validate(data)
 
+    def top_up_token(self, dollars: int) -> Invoice:
+        request = TokenTopUpRequest(dollars=dollars)
+        data = self._request(POST_REQ, f"/token/{self._get_token()}/add", json=request.model_dump(mode="json"))
+        return Invoice.model_validate(data)
+
     def get_invoice(self, invoice_id: str) -> Invoice:
 
-        data = self._request(GET_REQ, f"/token/{self.token}/invoices/{invoice_id}")
+        data = self._request(GET_REQ, f"/token/{self._get_token()}/invoices/{invoice_id}")
 
         return Invoice.model_validate(data)
 
     def get_balance(self) -> TokenBalance:
 
-        data = self._request(GET_REQ, f"/token/{self.token}/balance")
+        data = self._request(GET_REQ, f"/token/{self._get_token()}/balance")
 
         return TokenBalance.model_validate(data)
 
@@ -104,23 +119,23 @@ class SSClient:
 
     def launch_server(self, request: ServerLaunchRequest) -> ServerLaunchResponse:
 
-        data = self._request(POST_REQ, f"/token/{self.token}/servers", json=request.model_dump(mode="json"))
+        data = self._request(POST_REQ, f"/token/{self._get_token()}/servers", json=request.model_dump(mode="json"))
 
         return ServerLaunchResponse.model_validate(data)
 
     def get_server(self, machine_id: str) -> Server:
 
-        data = self._request(GET_REQ, f"/token/{self.token}/servers/{machine_id}")
+        data = self._request(GET_REQ, f"/token/{self._get_token()}/servers/{machine_id}")
 
         return Server.model_validate(data)
 
     def get_servers(self) -> list[Server]:
 
-        data = self._request(GET_REQ, f"/token/{self.token}/servers")
+        data = self._request(GET_REQ, f"/token/{self._get_token()}/servers")
 
         return ServerList.model_validate(data).servers
 
     def delete_server(self, machine_id: str) -> None:
 
-        self._request(DEL_REQ, f"/token/{self.token}/servers/{machine_id}")
+        self._request(DEL_REQ, f"/token/{self._get_token()}/servers/{machine_id}")
         # TODO: add error handling here

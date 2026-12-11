@@ -1,7 +1,7 @@
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # ============================================================
@@ -76,6 +76,11 @@ class TokenCreateRequest(BaseModel):
     dollars: int
     code: str | None = None
 
+class TokenTopUpRequest(BaseModel):
+    currency: Currency = Currency.BTC
+    dollars: int = Field(ge=5)
+
+
 class Invoice(BaseModel):
     id: str
     payment_uri: str
@@ -105,6 +110,7 @@ class TokenInvoice(Invoice):
 
 
 class TokenBalance(BaseModel):
+    cents: int
     usd: str
 
 # ============================================================
@@ -118,7 +124,7 @@ class ServerLaunchRequest(BaseModel):
     region: str | None
     ssh_key: str
 
-    days: int
+    days: int = Field(ge=1, le=90)
     
     hostname: str = ""
     autorenew: bool = False
