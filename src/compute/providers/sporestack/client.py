@@ -15,7 +15,7 @@ DEL_REQ = "DELETE"
 class SporeStackError(RuntimeError):
     """Raised when a SporeStack API request fails."""
 
-class SSClient:
+class SporeStackClient:
 
     def __init__(self, token: str | None = None, debug: bool = False) -> None:
         self.base_url = BASE_URL

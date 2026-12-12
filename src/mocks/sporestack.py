@@ -8,7 +8,7 @@ from compute.providers.sporestack.models import *
 from compute.providers.sporestack.client import SporeStackError
 
 
-class MockSSClient:
+class MockSporeStackClient:
 
     def __init__(self, payment_address: str) -> None:
         self.payment_address = payment_address

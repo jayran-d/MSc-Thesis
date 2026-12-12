@@ -1,5 +1,5 @@
 from wallet.service import WalletService
-from compute.providers.sporestack.client import SSClient
+from compute.providers.sporestack.client import SporeStackClient
 
 REAL_BITCOIN_NETWORK = "bitcoin"
 TEST_BITCOIN_NETWORK = "testnet4"
@@ -12,4 +12,4 @@ class Agent:
         self.network = network
 
         self.wallet = WalletService(wallet_name=f"agent_{agent_id}_wallet", network=network)
-        self.sporestack = SSClient()
+        self.sporestack = SporeStackClient()

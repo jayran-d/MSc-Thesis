@@ -6,7 +6,7 @@ from getpass import getpass
 from pathlib import Path
 
 import config
-from compute.providers.sporestack.client import SSClient, SporeStackError
+from compute.providers.sporestack.client import SporeStackClient, SporeStackError
 from compute.providers.sporestack.models import Invoice, Provider, ServerLaunchRequest
 from bitcoinlib.wallets import wallet_exists
 from wallet.service import WalletService
@@ -45,7 +45,7 @@ def select_option(options: list, formatter=str):
     return options[selection - 1]
 
 
-def select_provider(client: SSClient, *, launchable: bool = False) -> Provider:
+def select_provider(client: SporeStackClient, *, launchable: bool = False) -> Provider:
     flavors = client.get_flavors()
 
     providers = {flavor.provider for flavor in flavors}
@@ -60,7 +60,7 @@ def select_provider(client: SSClient, *, launchable: bool = False) -> Provider:
 # Resource discovery
 # ============================================================
 
-def list_providers(client: SSClient) -> None:
+def list_providers(client: SporeStackClient) -> None:
     print_header("Available Providers")
 
     flavors = client.get_flavors()
@@ -71,7 +71,7 @@ def list_providers(client: SSClient) -> None:
         print(provider)
 
 
-def list_flavors(client: SSClient) -> None:
+def list_flavors(client: SporeStackClient) -> None:
     print_header("Select Provider")
 
     provider = select_provider(client)
@@ -92,7 +92,7 @@ def list_flavors(client: SSClient) -> None:
         print(f"Annual price:  ${flavor.annual_price:.2f}")
 
 
-def list_operating_systems(client: SSClient) -> None:
+def list_operating_systems(client: SporeStackClient) -> None:
     print_header("Select Provider")
 
     provider = select_provider(client)
@@ -105,7 +105,7 @@ def list_operating_systems(client: SSClient) -> None:
         print(f"{operating_system.slug:<30} {operating_system.name}")
 
 
-def list_regions(client: SSClient) -> None:
+def list_regions(client: SporeStackClient) -> None:
     print_header("Select Provider")
 
     provider = select_provider(client)
@@ -139,7 +139,7 @@ def print_invoice(invoice: Invoice) -> None:
     print(f"TXID:        {invoice.txid}")
 
 
-def set_token(client: SSClient) -> None:
+def set_token(client: SporeStackClient) -> None:
     print_header("Set Token")
 
     token = getpass("SporeStack token: ").strip()
@@ -152,7 +152,7 @@ def set_token(client: SSClient) -> None:
     print("Token configured.")
 
 
-def create_token(client: SSClient) -> None:
+def create_token(client: SporeStackClient) -> None:
     print_header("Create Token")
 
     dollars = int(input("Funding amount (USD): "))
@@ -183,7 +183,7 @@ def create_token(client: SSClient) -> None:
         print(invoice.token)
 
 
-def get_invoice(client: SSClient) -> None:
+def get_invoice(client: SporeStackClient) -> None:
     print_header("Get Invoice")
 
     invoice_id = input("Invoice ID: ").strip()
@@ -193,7 +193,7 @@ def get_invoice(client: SSClient) -> None:
     print_invoice(invoice)
 
 
-def top_up_token(client: SSClient) -> None:
+def top_up_token(client: SporeStackClient) -> None:
     print_header("Top Up Existing Token")
     print(f"Current balance: {client.get_balance().usd}")
     if not confirm("Create $5 BTC top-up invoice (no payment yet)?"):
@@ -211,7 +211,7 @@ def validate_invoice(invoice: Invoice, invoice_id: str) -> None:
         raise ValueError("Invoice paid, expired or too close to expiry.")
 
 
-def pay_invoice(client: SSClient) -> None:
+def pay_invoice(client: SporeStackClient) -> None:
     print_header("Pay Invoice")
 
     if os.getenv("ALLOW_MAINNET_PAYMENTS", "false").lower() != "true":
@@ -261,7 +261,7 @@ def pay_invoice(client: SSClient) -> None:
     print("Save the TXID. Check invoice status and balance before attempting any further payment.")
 
 
-def get_balance(client: SSClient) -> None:
+def get_balance(client: SporeStackClient) -> None:
     print_header("Account Balance")
 
     balance = client.get_balance()
@@ -273,7 +273,7 @@ def get_balance(client: SSClient) -> None:
 # Server management
 # ============================================================
 
-def launch_server(client: SSClient) -> None:
+def launch_server(client: SporeStackClient) -> None:
     print_header("Select Provider")
 
     provider = select_provider(client, launchable=True)
@@ -381,7 +381,7 @@ def launch_server(client: SSClient) -> None:
     print("Use Get Server Information to check its status.")
 
 
-def list_servers(client: SSClient) -> None:
+def list_servers(client: SporeStackClient) -> None:
     print_header("Existing Servers")
 
     servers = client.get_servers()
@@ -403,7 +403,7 @@ def list_servers(client: SSClient) -> None:
         print(f"Expiration:       {server.expiration}")
 
 
-def get_server(client: SSClient) -> None:
+def get_server(client: SporeStackClient) -> None:
     print_header("Get Server Information")
 
     machine_id = input("Machine ID: ").strip()
@@ -421,7 +421,7 @@ def get_server(client: SSClient) -> None:
         print("Verify the correct SSH username and host key before connecting.")
 
 
-def delete_server(client: SSClient) -> None:
+def delete_server(client: SporeStackClient) -> None:
     print_header("Delete Server")
 
     machine_id = input("Machine ID: ").strip()
@@ -480,7 +480,7 @@ def main() -> None:
     token = os.getenv("SPORESTACK_TOKEN")
     debug = os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true"
     
-    client = SSClient(token=token, debug=debug)
+    client = SporeStackClient(token=token, debug=debug)
 
     print("Mode: LIVE SporeStack API")
 
