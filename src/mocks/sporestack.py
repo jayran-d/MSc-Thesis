@@ -4,8 +4,8 @@ import secrets
 
 from decimal import Decimal
 
-from compute.models import *
-from compute.sporestack import SporeStackError
+from compute.providers.sporestack.models import *
+from compute.providers.sporestack.client import SporeStackError
 
 
 class MockSSClient:

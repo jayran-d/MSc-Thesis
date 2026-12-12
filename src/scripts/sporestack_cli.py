@@ -6,8 +6,8 @@ from getpass import getpass
 from pathlib import Path
 
 import config
-from compute.sporestack import SSClient, SporeStackError
-from compute.models import Invoice, Provider, ServerLaunchRequest
+from compute.providers.sporestack.client import SSClient, SporeStackError
+from compute.providers.sporestack.models import Invoice, Provider, ServerLaunchRequest
 from bitcoinlib.wallets import wallet_exists
 from wallet.service import WalletService
 from wallet.payment_uri import parse_bitcoin_payment_uri

@@ -1,5 +1,5 @@
 from wallet.service import WalletService
-from compute.sporestack import SSClient
+from compute.providers.sporestack.client import SSClient
 
 REAL_BITCOIN_NETWORK = "bitcoin"
 TEST_BITCOIN_NETWORK = "testnet4"
