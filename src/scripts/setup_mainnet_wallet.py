@@ -31,6 +31,15 @@ def main():
     print(f"Wallet name: {name}")
     print(f"Receiving address: {wallet.get_receiving_address()}")
     print(f"Balance: {wallet.get_balance(refresh=True):,} sats")
+    
+    print("\n=== Wallet Addresses ===")
+
+    for address in wallet.wallet.addresslist():
+        print(address)
+
+    print("\n=== Wallet UTXOs ===")
+
+    wallet.get_utxos()
 
 
 if __name__ == "__main__":

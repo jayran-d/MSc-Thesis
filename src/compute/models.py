@@ -1,8 +1,7 @@
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel, Field
-
+from pydantic import BaseModel, Field, model_validator
 
 class BillingPeriod(str, Enum):
     HOURLY = "hourly"
@@ -15,16 +14,25 @@ class ServerStatus(str, Enum):
     PROVISIONING = "provisioning"
     RUNNING = "running"
     STOPPED = "stopped"
+    SUSPENDED = "suspended"
+    ARCHIVED = "archived"
     FAILED = "failed"
     TERMINATING = "terminating"
     TERMINATED = "terminated"
     UNKNOWN = "unknown"
+    
+class RentalMode(str, Enum):
+    FIXED = "fixed"
+    ONGOING = "ongoing"
 
 
 class Price(BaseModel):
     amount: Decimal = Field(gt=0)
     currency: str = "USD"
     period: BillingPeriod
+
+    # None means the price is informational, not a supported rental option.
+    rental_mode: RentalMode | None = None
 
 
 class ComputeOffer(BaseModel):
@@ -58,12 +66,21 @@ class ServerRequest(BaseModel):
     offer: ComputeOffer
     operating_system_id: str
     region_id: str | None = None
-
     hostname: str
     ssh_public_key: str
-
     billing_period: BillingPeriod
-    duration: int = Field(default=1, gt=0)
+    rental_mode: RentalMode = RentalMode.FIXED
+    duration: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_duration(self):
+        if self.rental_mode == RentalMode.FIXED and self.duration is None:
+            raise ValueError("Fixed rentals require a duration.")
+
+        if self.rental_mode == RentalMode.ONGOING and self.duration is not None:
+            raise ValueError("Ongoing rentals cannot have a fixed duration.")
+
+        return self
 
 
 class ComputeServer(BaseModel):

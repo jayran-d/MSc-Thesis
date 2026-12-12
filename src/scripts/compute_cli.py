@@ -4,18 +4,21 @@ import config
 from decimal import Decimal
 from pathlib import Path
 
+from nocthost import NoctHost
+
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, ComputeServer, ServerRequest, BillingPeriod
+from compute.models import ComputeOffer, ComputeServer, ServerRequest, RentalMode
 
 from compute.providers.sporestack.client import SporeStackClient
 from compute.providers.sporestack.provider import SporeStackProvider
+from compute.providers.nocthost.provider import NoctHostProvider
 
 
 def select_option(options: list):
     if not options:
-        raise ValueError("No available options.")
+        raise ValueError("No options available.")
 
-    choice = int(input("\nSelect option: "))
+    choice = int(input("Select option: "))
 
     if not 1 <= choice <= len(options):
         raise ValueError("Invalid option.")
@@ -24,7 +27,7 @@ def select_option(options: list):
 
 
 def select_provider(providers: list[ComputeProvider]) -> ComputeProvider:
-    print("\n=== Compute Providers ===")
+    print("\n=== Providers ===")
 
     for i, provider in enumerate(providers, start=1):
         print(f"{i}. {provider.name}")
@@ -38,41 +41,41 @@ def list_offers(provider: ComputeProvider) -> list[ComputeOffer]:
     print(f"\n=== Compute Offers ({provider.name}) ===")
 
     for i, offer in enumerate(offers, start=1):
-        prices = " | ".join(
-            f"{price.amount} {price.currency}/{price.period.value}"
+        prices = ", ".join(
+            f"${price.amount}/{price.period.value}"
             for price in offer.prices
         )
 
+        region = offer.region_id or "multiple regions"
+
         print(
-            f"{i:>3}. {offer.name:<30} "
-            f"{offer.infrastructure_provider or '-':<15} "
+            f"{i}. {offer.name} | "
+            f"{offer.infrastructure_provider} | "
+            f"{region} | "
             f"{offer.vcpu} vCPU | "
             f"{offer.memory_mb} MB RAM | "
             f"{offer.disk_gb} GB Disk | "
             f"{prices}"
         )
 
-    if not offers:
-        print("No offers available.")
+    print(f"\nTotal offers: {len(offers)}")
 
     return offers
 
 
 def select_offer(provider: ComputeProvider) -> ComputeOffer:
     offers = list_offers(provider)
+
     return select_option(offers)
 
 
 def list_operating_systems(provider: ComputeProvider, offer: ComputeOffer):
     operating_systems = provider.get_operating_systems(offer)
 
-    print(f"\n=== Operating Systems ({offer.name}) ===")
+    print("\n=== Operating Systems ===")
 
     for i, operating_system in enumerate(operating_systems, start=1):
-        print(f"{i}. {operating_system.name} ({operating_system.id})")
-
-    if not operating_systems:
-        print("No operating systems available.")
+        print(f"{i}. {operating_system.name}")
 
     return operating_systems
 
@@ -80,35 +83,42 @@ def list_operating_systems(provider: ComputeProvider, offer: ComputeOffer):
 def list_regions(provider: ComputeProvider, offer: ComputeOffer):
     regions = provider.get_regions(offer)
 
-    print(f"\n=== Available Regions ({offer.name}) ===")
+    print("\n=== Regions ===")
 
     for i, region in enumerate(regions, start=1):
-        print(f"{i}. {region.name} ({region.id})")
-
-    if not regions:
-        print("No selectable regions.")
+        print(f"{i}. {region.name}")
 
     return regions
+
+
+def select_price(offer: ComputeOffer):
+    # Only include rental options implemented by the provider adapter.
+    prices = [
+        price for price in offer.prices
+        if price.rental_mode is not None
+    ]
+
+    print("\n=== Billing Options ===")
+
+    for i, price in enumerate(prices, start=1):
+        print(f"{i}. ${price.amount}/{price.period.value} ({price.rental_mode.value})")
+
+    return select_option(prices)
 
 
 def print_server(server: ComputeServer) -> None:
     print(server.model_dump_json(indent=4))
 
     if server.ssh_host:
-        print("\nSSH connection:")
+        public_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")).expanduser()
+        private_key_path = public_key_path.with_suffix("")
 
-        key_path = Path(
-            os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")
-        ).expanduser()
-
-        private_key_path = key_path.with_suffix("")
-
-        host = server.ssh_host
+        destination = server.ssh_host
 
         if server.ssh_username:
-            host = f"{server.ssh_username}@{host}"
+            destination = f"{server.ssh_username}@{destination}"
 
-        print(f"ssh -i {private_key_path} -p {server.ssh_port} {host}")
+        print(f"\nSSH: ssh -i {private_key_path} -p {server.ssh_port} {destination}")
 
 
 def provision_server(provider: ComputeProvider) -> None:
@@ -120,30 +130,23 @@ def provision_server(provider: ComputeProvider) -> None:
     regions = list_regions(provider, offer)
     region = select_option(regions) if regions else None
 
-    hostname = input("\nHostname: ").strip()
+    price = select_price(offer)
+
+    hostname = input("Hostname: ").strip()
 
     if not hostname:
         raise ValueError("Hostname cannot be empty.")
 
-    # Only fixed-duration daily rentals are supported for now.
-    price = next(
-        (price for price in offer.prices if price.period == BillingPeriod.DAILY),
-        None
-    )
+    duration = None
 
-    if price is None:
-        raise ValueError("This offer does not support daily billing.")
+    if price.rental_mode == RentalMode.FIXED:
+        duration = int(input(f"Duration ({price.period.value} periods): "))
 
-    duration = int(input("Rental duration (days): "))
+        if duration <= 0:
+            raise ValueError("Duration must be positive.")
 
-    if duration <= 0:
-        raise ValueError("Duration must be positive.")
-
-    key_path = Path(
-        os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")
-    ).expanduser()
-
-    ssh_public_key = key_path.read_text().strip()
+    ssh_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")).expanduser()
+    ssh_public_key = ssh_key_path.read_text().strip()
 
     if not ssh_public_key:
         raise ValueError("SSH public key is empty.")
@@ -154,119 +157,130 @@ def provision_server(provider: ComputeProvider) -> None:
         region_id=region.id if region else None,
         hostname=hostname,
         ssh_public_key=ssh_public_key,
-        billing_period=BillingPeriod.DAILY,
+        billing_period=price.period,
+        rental_mode=price.rental_mode,
         duration=duration
     )
 
-    estimated_cost = price.amount * duration
-
-    print("\n=== Provisioning Summary ===")
-    print(f"Provider:        {provider.name}")
-    print(f"Infrastructure:  {offer.infrastructure_provider}")
-    print(f"Offer:           {offer.name}")
-    print(f"CPU:             {offer.vcpu} vCPU")
-    print(f"Memory:          {offer.memory_mb} MB")
-    print(f"Disk:            {offer.disk_gb} GB")
-    print(f"OS:              {operating_system.name}")
-    print(f"Region:          {region.name if region else 'Automatic'}")
-    print(f"Hostname:        {hostname}")
-    print(f"Duration:        {duration} days")
-    print(f"SSH key:         {key_path}")
-    print(f"Estimated cost:  {estimated_cost:.2f} {price.currency}")
-
-    # Reuse the existing provisioning safeguards during migration.
-    allow_provisioning = os.getenv(
-        "SPORESTACK_ALLOW_PROVISIONING", "false"
-    ).strip().lower() == "true"
-
-    max_cost = Decimal(os.getenv("SPORESTACK_MAX_COST_USD", "1.00"))
+    print("\n=== Provisioning Request ===")
+    print(f"Provider:       {provider.name}")
+    print(f"Infrastructure: {offer.infrastructure_provider}")
+    print(f"Offer:          {offer.name}")
+    print(f"OS:             {operating_system.name}")
+    print(f"Region:         {request.region_id}")
+    print(f"Hostname:       {hostname}")
+    print(f"Billing period: {price.period.value}")
+    print(f"Rental mode:    {price.rental_mode.value}")
 
     if price.currency != "USD":
         raise ValueError("Only USD pricing is currently supported.")
 
-    if not estimated_cost.is_finite() or estimated_cost <= 0:
-        raise ValueError("Invalid estimated cost.")
+    if not price.amount.is_finite() or price.amount <= 0:
+        raise ValueError("Invalid offer price.")
 
-    if not max_cost.is_finite() or max_cost <= 0:
-        raise ValueError("Invalid maximum provisioning cost.")
+    if price.rental_mode == RentalMode.FIXED:
+        estimated_cost = price.amount * duration
+        max_cost = Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))
 
-    if estimated_cost > max_cost:
-        raise ValueError(f"Estimated cost exceeds the ${max_cost} spending limit.")
+        print(f"Duration:       {duration}")
+        print(f"Estimated cost: ${estimated_cost:.4f}")
+        print(f"Maximum cost:   ${max_cost}")
+
+        if not max_cost.is_finite() or max_cost <= 0:
+            raise ValueError("Invalid fixed spending limit.")
+
+        if estimated_cost > max_cost:
+            raise PermissionError("Fixed rental exceeds the spending limit.")
+
+    elif price.rental_mode == RentalMode.ONGOING:
+        max_hourly_cost = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
+
+        if price.period.value != "hourly":
+            raise ValueError("Only hourly ongoing rentals are supported.")
+
+        print(f"Hourly cost:    ${price.amount}")
+        print(f"Daily estimate: ${price.amount * 24:.4f}")
+        print(f"Hourly limit:   ${max_hourly_cost}")
+
+        print("\nWARNING: This rental has no fixed expiration.")
+        print("Billing continues until the server is terminated.")
+
+        if not max_hourly_cost.is_finite() or max_hourly_cost <= 0:
+            raise ValueError("Invalid hourly spending limit.")
+
+        if price.amount > max_hourly_cost:
+            raise PermissionError("Hourly rental exceeds the spending limit.")
+
+    else:
+        raise ValueError("Unsupported rental mode.")
+
+    allow_provisioning = os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").strip().lower() == "true"
 
     if not allow_provisioning:
-        print("\nProvisioning is disabled. No server was purchased.")
+        print("\nLive provisioning is disabled. No server was created.")
         return
 
-    confirmation = input("\nConfirm provisioning (yes/no): ").strip().lower()
-
-    if confirmation != "yes":
+    # Require explicit approval for every paid provisioning operation.
+    if input("\nType 'yes' to provision this server: ").strip() != "yes":
         print("Provisioning cancelled.")
         return
 
     server = provider.provision_server(request)
 
-    print("\nProvisioning request submitted.")
+    print("\n=== Provisioning Accepted ===")
     print_server(server)
 
 
-def list_servers(provider: ComputeProvider) -> list[ComputeServer]:
+def list_servers(provider: ComputeProvider) -> None:
     servers = provider.get_servers()
 
     print(f"\n=== Servers ({provider.name}) ===")
 
-    for i, server in enumerate(servers, start=1):
-        print(
-            f"{i}. {server.hostname or '-'} | "
-            f"{server.id} | "
-            f"{server.status.value} | "
-            f"{server.ipv4 or server.ipv6 or '-'}"
-        )
-
     if not servers:
         print("No servers found.")
+        return
 
-    return servers
+    for server in servers:
+        print(
+            f"{server.id} | "
+            f"{server.hostname} | "
+            f"{server.status.value} | "
+            f"{server.ipv4 or server.ipv6 or 'No IP'}"
+        )
 
 
 def get_server(provider: ComputeProvider) -> None:
-    server_id = input("\nServer ID: ").strip()
+    server_id = input("Server ID: ").strip()
 
     server = provider.get_server(server_id)
 
-    print("\n=== Server Details ===")
     print_server(server)
 
 
 def terminate_server(provider: ComputeProvider) -> None:
-    server_id = input("\nServer ID: ").strip()
+    server_id = input("Server ID: ").strip()
 
     server = provider.get_server(server_id)
 
-    print("\n=== Server Selected for Termination ===")
     print_server(server)
 
-    confirmation = input(
-        "\nThis may permanently delete the server. Type DELETE to confirm: "
-    ).strip()
-
-    if confirmation != "DELETE":
+    if input("\nType 'DELETE' to terminate this server: ").strip() != "DELETE":
         print("Termination cancelled.")
         return
 
     provider.terminate_server(server_id)
 
-    # A successful request does not necessarily mean deletion is complete.
-    print("\nTermination request submitted.")
+    print("Termination request accepted.")
 
 
 def print_menu(provider: ComputeProvider) -> None:
     print("\n========== Compute CLI ==========")
     print(f"Active provider: {provider.name}")
-    print("---------------------------------")
-    print("1. Select provider")
+
+    print("\n1. Select provider")
     print("2. List compute offers")
     print("3. List operating systems")
-    print("4. List available regions")
+    print("4. List regions")
     print("5. Provision server")
     print("6. List servers")
     print("7. Get server details")
@@ -276,16 +290,19 @@ def print_menu(provider: ComputeProvider) -> None:
 
 
 def main():
-    # Provider-specific initialization.
-    token = os.getenv("SPORESTACK_TOKEN")
+    sporestack_client = SporeStackClient(
+        token=os.getenv("SPORESTACK_TOKEN"),
+        debug=os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true"
+    )
 
-    debug = os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true"
+    nocthost_client = NoctHost(api_key=os.getenv("NOCTHOST_API_KEY"))
 
-    sporestack_client = SporeStackClient(token=token, debug=debug)
-
-    # Register all available provider implementations.
     providers: list[ComputeProvider] = [
-        SporeStackProvider(sporestack_client)
+        SporeStackProvider(sporestack_client),
+        NoctHostProvider(
+            nocthost_client,
+            max_hourly_usd=Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
+        )
     ]
 
     provider = providers[0]
@@ -330,11 +347,12 @@ def main():
                     case _:
                         print("Invalid option.")
 
+            except KeyboardInterrupt:
+                print("\nOperation interrupted.")
+                break
+
             except Exception as e:
                 print(f"\nError: {e}")
-
-    except KeyboardInterrupt:
-        print("\nExiting...")
 
     finally:
         sporestack_client.close()

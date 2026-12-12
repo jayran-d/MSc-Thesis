@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus
+from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode
 
 from .client import SporeStackClient
 from .models import Provider, Flavor, Server, ServerLaunchRequest, BillingCycle
@@ -47,10 +47,15 @@ class SporeStackProvider(ComputeProvider):
         return [Region(id=region, name=region) for region in regions]
 
     def provision_server(self, request: ServerRequest) -> ComputeServer:
-        # Currently only supporting fixed-duration daily rentals.
+        if request.rental_mode != RentalMode.FIXED:
+            raise ValueError("SporeStack only supports fixed rentals in this implementation.")
+
         if request.billing_period != BillingPeriod.DAILY:
             raise ValueError("Only daily SporeStack provisioning is supported for now.")
 
+        if request.duration is None:
+            raise ValueError("SporeStack requires a rental duration.")
+        
         # Convert the generic request into SporeStack's launch request.
         launch_request = ServerLaunchRequest(
             provider=Provider(request.offer.infrastructure_provider),
@@ -91,9 +96,13 @@ class SporeStackProvider(ComputeProvider):
 
     def _to_compute_offer(self, flavor: Flavor) -> ComputeOffer:
 
-        # SporeStack uses daily prices in USD cents
+        # SporeStack uses daily prices in USD cents so we divide by 100
         prices = [
-            Price(amount=Decimal(flavor.price) / 100, period=BillingPeriod.DAILY)
+            Price(
+                amount=Decimal(flavor.price) / 100,
+                period=BillingPeriod.DAILY,
+                rental_mode=RentalMode.FIXED # We only support fixed for now
+            )
         ]
 
         # Monthly and annual prices are already expressed in USD.

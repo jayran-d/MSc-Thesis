@@ -1,6 +1,7 @@
 from bitcoinlib.wallets import Wallet, wallet_create_or_open, WalletTransaction
 from debugging.wallet_debug import print_utxo_stats
 
+import requests
 
 class WalletService:
 
@@ -17,11 +18,14 @@ class WalletService:
     def get_receiving_address(self):
         return self.wallet.get_key().address
 
-    def synchronize(self):
-        self.wallet.scan()
-        self.wallet.utxos_update()
+    def synchronize(self) -> None:
+        if self.network == "bitcoin":
+            self._synchronize_mainnet()
+        else:
+            self.wallet.scan()
+            self.wallet.utxos_update()
 
-        print(f"\nWallet balance: {self.wallet.balance(as_string=True)}")
+        print(f"\nWallet balance: {self.wallet.balance() / 100_000_000:.8f} BTC")
 
     def get_utxos(self):
 
@@ -110,3 +114,46 @@ class WalletService:
             raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.")
 
         return transaction.txid
+    
+    def _synchronize_mainnet(self) -> None:
+        base_url = "https://mempool.space/api"
+
+        response = requests.get(f"{base_url}/blocks/tip/height", timeout=15)
+        response.raise_for_status()
+
+        block_height = int(response.text)
+        utxos = []
+
+        for address in self.wallet.addresslist():
+            response = requests.get(f"{base_url}/address/{address}/utxo", timeout=15)
+            response.raise_for_status()
+
+            for utxo in response.json():
+                status = utxo["status"]
+
+                confirmations = max(1, block_height - status["block_height"] + 1) if status["confirmed"] else 0
+
+                # Convert Mempool.space UTXOs to BitcoinLib's format.
+                utxos.append({
+                    "address": address,
+                    "txid": utxo["txid"],
+                    "output_n": utxo["vout"],
+                    "value": utxo["value"],
+                    "confirmations": confirmations,
+                    "script": ""
+                })
+
+        self.wallet.utxos_update(utxos=utxos, networks="bitcoin")
+
+        # Verify that BitcoinLib's local UTXOs match the API response.
+        expected = {(u["txid"], u["output_n"], u["value"], u["address"]) for u in utxos}
+        actual = {(u["txid"], u["output_n"], u["value"], u["address"]) for u in self.wallet.utxos(min_confirms=0)}
+
+        if actual != expected:
+            raise RuntimeError("Local wallet UTXOs do not match Mempool.space.")
+
+        expected_confirmed = {(u["txid"], u["output_n"]) for u in utxos if u["confirmations"] >= 1}
+        actual_confirmed = {(u["txid"], u["output_n"]) for u in self.wallet.utxos(min_confirms=1)}
+
+        if actual_confirmed != expected_confirmed:
+            raise RuntimeError("Local wallet confirmation status does not match Mempool.space.")
