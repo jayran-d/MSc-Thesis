@@ -3,7 +3,7 @@ SRC := src
 
 .DEFAULT_GOAL := help
 
-.PHONY: help sporestack mainnet-wallet mock-payment testnet-payment
+.PHONY: help sporestack mainnet-wallet mock-payment testnet-payment compute
 
 sporestack:
 	cd $(SRC) && $(PYTHON) -m scripts.sporestack_cli
@@ -16,3 +16,6 @@ mock-payment:
 
 testnet-payment:
 	cd $(SRC) && $(PYTHON) -m scripts.send_testnet_payment
+
+compute:
+	cd $(SRC) && $(PYTHON) -m scripts.compute_cli
