@@ -7,7 +7,7 @@ from pathlib import Path
 from nocthost import NoctHost
 
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, ComputeServer, ServerRequest, RentalMode
+from compute.models import ComputeOffer, ComputeServer, ServerRequest, RentalMode, Price, BillingPeriod
 
 from compute.providers.sporestack.client import SporeStackClient
 from compute.providers.sporestack.provider import SporeStackProvider
@@ -42,7 +42,7 @@ def list_offers(provider: ComputeProvider) -> list[ComputeOffer]:
 
     for i, offer in enumerate(offers, start=1):
         prices = ", ".join(
-            f"${price.amount}/{price.period.value}"
+            f"${price.amount}/{price.period.value}" + (" (informational)" if price.rental_mode is None else "")
             for price in offer.prices
         )
 
@@ -92,19 +92,22 @@ def list_regions(provider: ComputeProvider, offer: ComputeOffer):
 
 
 def select_price(offer: ComputeOffer):
+    # Only include rental options implemented by the provider adapter.
+    prices = [price for price in offer.prices if price.rental_mode is not None]
+
     print("\n=== Billing Options ===")
 
-    for i, price in enumerate(offer.prices, start=1):
+    for i, price in enumerate(prices, start=1):
         print(f"{i}. ${price.amount}/{price.period.value} ({price.rental_mode.value})")
 
-    return select_option(offer.prices)
+    return select_option(prices)
 
 
 def print_server(server: ComputeServer) -> None:
     print(server.model_dump_json(indent=4))
 
     if server.ssh_host:
-        public_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")).expanduser()
+        public_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")).expanduser()
         private_key_path = public_key_path.with_suffix("")
 
         destination = server.ssh_host
@@ -115,11 +118,44 @@ def print_server(server: ComputeServer) -> None:
         print(f"\nSSH: ssh -i {private_key_path} -p {server.ssh_port} {destination}")
 
 
+def check_rental_cost(price: Price, duration: int | None) -> None:
+    if price.currency != "USD" or not price.amount.is_finite() or price.amount <= 0:
+        raise ValueError("Invalid USD price.")
+
+    if price.rental_mode == RentalMode.FIXED:
+        if duration is None or duration <= 0:
+            raise ValueError("Fixed rental requires a positive duration.")
+
+        cost = price.amount * duration
+        limit = Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))
+
+        print(f"Duration:       {duration} {price.period.value} periods")
+        print(f"Estimated cost: ${cost:.4f}")
+        print(f"Maximum cost:   ${limit}")
+
+    elif price.rental_mode == RentalMode.ONGOING:
+        if price.period != BillingPeriod.HOURLY:
+            raise ValueError("Only hourly ongoing rentals are supported.")
+
+        cost = price.amount
+        limit = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
+
+        print(f"Hourly cost:    ${cost}")
+        print(f"Daily estimate: ${cost * 24:.4f}")
+        print(f"Hourly limit:   ${limit}")
+        print("Billing continues until the server is terminated.")
+
+    else:
+        raise ValueError("Unsupported rental mode.")
+
+    if not limit.is_finite() or limit <= 0 or cost > limit:
+        raise PermissionError("Rental exceeds the spending limit or the limit is invalid.")
+
+
 def provision_server(provider: ComputeProvider) -> None:
     offer = select_offer(provider)
 
-    operating_systems = list_operating_systems(provider, offer)
-    operating_system = select_option(operating_systems)
+    operating_system = select_option(list_operating_systems(provider, offer))
 
     regions = list_regions(provider, offer)
     region = select_option(regions) if regions else None
@@ -136,10 +172,8 @@ def provision_server(provider: ComputeProvider) -> None:
     if price.rental_mode == RentalMode.FIXED:
         duration = int(input(f"Duration ({price.period.value} periods): "))
 
-        if duration <= 0:
-            raise ValueError("Duration must be positive.")
 
-    ssh_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_sporestack.pub")).expanduser()
+    ssh_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")).expanduser()
     ssh_public_key = ssh_key_path.read_text().strip()
 
     if not ssh_public_key:
@@ -166,47 +200,7 @@ def provision_server(provider: ComputeProvider) -> None:
     print(f"Billing period: {price.period.value}")
     print(f"Rental mode:    {price.rental_mode.value}")
 
-    if price.currency != "USD":
-        raise ValueError("Only USD pricing is currently supported.")
-
-    if not price.amount.is_finite() or price.amount <= 0:
-        raise ValueError("Invalid offer price.")
-
-    if price.rental_mode == RentalMode.FIXED:
-        estimated_cost = price.amount * duration
-        max_cost = Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))
-
-        print(f"Duration:       {duration}")
-        print(f"Estimated cost: ${estimated_cost:.4f}")
-        print(f"Maximum cost:   ${max_cost}")
-
-        if not max_cost.is_finite() or max_cost <= 0:
-            raise ValueError("Invalid fixed spending limit.")
-
-        if estimated_cost > max_cost:
-            raise PermissionError("Fixed rental exceeds the spending limit.")
-
-    elif price.rental_mode == RentalMode.ONGOING:
-        max_hourly_cost = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
-
-        if price.period.value != "hourly":
-            raise ValueError("Only hourly ongoing rentals are supported.")
-
-        print(f"Hourly cost:    ${price.amount}")
-        print(f"Daily estimate: ${price.amount * 24:.4f}")
-        print(f"Hourly limit:   ${max_hourly_cost}")
-
-        print("\nWARNING: This rental has no fixed expiration.")
-        print("Billing continues until the server is terminated.")
-
-        if not max_hourly_cost.is_finite() or max_hourly_cost <= 0:
-            raise ValueError("Invalid hourly spending limit.")
-
-        if price.amount > max_hourly_cost:
-            raise PermissionError("Hourly rental exceeds the spending limit.")
-
-    else:
-        raise ValueError("Unsupported rental mode.")
+    check_rental_cost(price, duration)
 
     allow_provisioning = os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").strip().lower() == "true"
 

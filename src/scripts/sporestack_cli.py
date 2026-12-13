@@ -1,7 +1,6 @@
 import os
 
 from decimal import Decimal, InvalidOperation
-from time import time
 from getpass import getpass
 from pathlib import Path
 
@@ -9,19 +8,14 @@ import config
 from compute.providers.sporestack.client import SporeStackClient, SporeStackError
 from compute.providers.sporestack.models import Invoice, Provider, ServerLaunchRequest
 from compute.providers.sporestack.payments import invoice_to_bitcoin_payment, verify_invoice
-from bitcoinlib.wallets import wallet_exists
-from wallet.service import WalletService
-from wallet.payment_uri import parse_bitcoin_payment_uri
-from debugging.wallet_debug import print_transaction
+from scripts.utils import prepare_mainnet_payment, confirm_payment
 
 
 # Prevent repeat payment attempts during this CLI session.
 attempted_invoices: set[str] = set()
 
 
-# ============================================================
 # CLI helpers
-# ============================================================
 
 def print_header(title: str) -> None:
     print(f"\n=== {title} ===")
@@ -57,9 +51,7 @@ def select_provider(client: SporeStackClient, *, launchable: bool = False) -> Pr
     return select_option(providers, lambda provider: provider.value)
 
 
-# ============================================================
 # Resource discovery
-# ============================================================
 
 def list_providers(client: SporeStackClient) -> None:
     print_header("Available Providers")
@@ -125,9 +117,7 @@ def list_regions(client: SporeStackClient) -> None:
         print(region)
 
 
-# ============================================================
 # Token and invoice management
-# ============================================================
 
 def print_invoice(invoice: Invoice) -> None:
     print(f"Invoice ID:  {invoice.id}")
@@ -197,52 +187,39 @@ def get_invoice(client: SporeStackClient) -> None:
 def top_up_token(client: SporeStackClient) -> None:
     print_header("Top Up Existing Token")
     print(f"Current balance: {client.get_balance().usd}")
-    if not confirm("Create $5 BTC top-up invoice (no payment yet)?"):
+    dollars = int(input("Funding amount in USD [5]: ").strip() or "5")
+
+    if dollars < 5:
+        raise ValueError("Minimum top-up is $5.")
+
+    if not confirm(f"Create ${dollars} BTC top-up invoice?"):
         return
-    invoice = client.top_up_token(5)
-    print_invoice(invoice)
-    print("No BTC sent. Save the invoice ID for option 14.")
+
+    print_invoice(client.top_up_token(dollars))
+    print("No Bitcoin has been sent.")
 
 
 def pay_invoice(client: SporeStackClient) -> None:
     print_header("Pay Invoice")
-
-    if os.getenv("WALLET_ALLOW_MAINNET_PAYMENTS", "false").lower() != "true":
-        raise ValueError("Mainnet payments disabled.")
-
     invoice_id = input("Invoice ID: ").strip()
 
     if not invoice_id or invoice_id in attempted_invoices:
         raise ValueError("Missing invoice ID or payment already attempted.")
 
     invoice = client.get_invoice(invoice_id)
-
     if invoice.id != invoice_id:
         raise ValueError("Invoice ID mismatch.")
 
     payment = invoice_to_bitcoin_payment(invoice)
+    print_invoice(invoice)
+    wallet, tx, max_fee, max_total = prepare_mainnet_payment(payment)
 
-    wallet_name = os.getenv("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
-    max_fee = int(os.getenv("WALLET_MAX_FEE_SATS", "1000"))
-    max_total = int(os.getenv("WALLET_MAX_TOTAL_SATS", "0"))
-
-    wallet = WalletService(wallet_name, "bitcoin", allow_mainnet=True)
-
-    tx = wallet.prepare_payment(payment.address, payment.amount_sats)
-    wallet.validate_payment(tx, payment, max_fee, max_total)
-
-    print_transaction(tx, payment.address)
-    print("Do not pay previously attempted invoices, including from earlier sessions.")
-
-    if input("Type PAY to approve: ").strip() != "PAY":
+    if not confirm_payment():
         return
 
     verify_invoice(client, invoice)
-
     attempted_invoices.add(invoice_id)
-
     txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
-
     print(f"Transaction ID: {txid}")
     print("Check invoice status and balance before making another payment.")
 
@@ -255,9 +232,7 @@ def get_balance(client: SporeStackClient) -> None:
     print(f"Balance: {balance.usd}")
 
 
-# ============================================================
 # Server management
-# ============================================================
 
 def launch_server(client: SporeStackClient) -> None:
     print_header("Select Provider")
@@ -285,7 +260,7 @@ def launch_server(client: SporeStackClient) -> None:
 
     print_header("Select Operating System")
 
-    operating_systems = client.get_operating_systems(provider)
+    operating_systems = [os for os in client.get_operating_systems(provider) if os.minimum_disk <= flavor.disk]
 
     operating_system = select_option(
         operating_systems,
@@ -304,10 +279,7 @@ def launch_server(client: SporeStackClient) -> None:
 
     days = int(input("Rental duration in days [1]: ").strip() or "1")
 
-    if not 1 <= days <= 90:
-        raise ValueError("Rental duration must be between 1 and 90 days.")
-
-    default_key = os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/id_ed25519.pub")
+    default_key = os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
     ssh_key_path = Path(input(f"SSH public key path [{default_key}]: ").strip() or default_key).expanduser()
 
     ssh_key = ssh_key_path.read_text().strip()
@@ -323,7 +295,7 @@ def launch_server(client: SporeStackClient) -> None:
 
     balance_usd = Decimal(balance.cents) / 100
 
-    max_cost = Decimal(os.getenv("SPORESTACK_MAX_COST_USD", "1.00"))
+    max_cost = Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))
 
     print_header("Provisioning Summary")
 
@@ -349,9 +321,9 @@ def launch_server(client: SporeStackClient) -> None:
     if not max_cost.is_finite() or max_cost <= 0 or expected_cost > max_cost:
         raise ValueError("Estimated cost exceeds the configured spending limit.")
 
-    if os.getenv("SPORESTACK_ALLOW_PROVISIONING", "false").lower() != "true":
+    if os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").lower() != "true":
         print("\nProvisioning disabled. No server has been created.")
-        print("Set SPORESTACK_ALLOW_PROVISIONING=true to enable provisioning.")
+        print("Set COMPUTE_ALLOW_PROVISIONING=true to enable provisioning.")
         return
 
     if not confirm("Approve paid server provisioning?"):
@@ -431,9 +403,7 @@ def delete_server(client: SporeStackClient) -> None:
     print("Refresh the server list to verify deletion.")
 
 
-# ============================================================
 # CLI menu
-# ============================================================
 
 ACTIONS = {
     "1": ("List providers", list_providers),
@@ -448,7 +418,7 @@ ACTIONS = {
     "10": ("List servers", list_servers),
     "11": ("Get server information", get_server),
     "12": ("Delete server", delete_server),
-    "13": ("Create $5 top-up invoice", top_up_token),
+    "13": ("Create top-up invoice", top_up_token),
     "14": ("Pay existing invoice (mainnet)", pay_invoice),
 }
 
@@ -498,7 +468,7 @@ def main() -> None:
 
                 print(f"\nSporeStack error: {message}")
 
-            except (ValueError, OSError, RuntimeError, InvalidOperation) as error:
+            except (ValueError, OSError, RuntimeError, InvalidOperation, PermissionError) as error:
                 message = str(error)
                 if client.token:
                     message = message.replace(client.token, "[REDACTED]")

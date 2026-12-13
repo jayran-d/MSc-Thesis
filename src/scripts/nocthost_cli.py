@@ -1,5 +1,7 @@
 import os
 import json
+import secrets
+from pathlib import Path
 import config
 
 from getpass import getpass
@@ -24,6 +26,7 @@ from compute.providers.nocthost.models import (
     Deposit,
     DepositRequest,
     Quote,
+    ServerLaunchRequest,
     BillingCycle
 )
 
@@ -31,8 +34,7 @@ from compute.providers.nocthost.payments import fetch_deposit, fetch_deposits, d
 
 from decimal import Decimal
 
-from wallet.service import WalletService
-from debugging.wallet_debug import print_transaction
+from scripts.utils import prepare_mainnet_payment, confirm_payment
 
 def print_response(data) -> None:
     if isinstance(data, BaseModel):
@@ -251,49 +253,26 @@ def create_deposit(client: NoctHost) -> Deposit | None:
 
 
 def pay_deposit(client: NoctHost, attempted_deposits: set[str]) -> None:
-    if os.getenv("WALLET_ALLOW_MAINNET_PAYMENTS", "false").strip().lower() != "true":
-        raise PermissionError("Mainnet payments are disabled.")
-
     deposit_id = input("Deposit ID: ").strip()
 
     if not deposit_id or deposit_id in attempted_deposits:
         raise ValueError("Missing deposit ID or payment already attempted.")
 
     deposit = fetch_deposit(client, deposit_id)
-
     if deposit.id != deposit_id:
         raise ValueError("Deposit ID mismatch.")
 
     payment = deposit_to_bitcoin_payment(deposit)
+    print_response(deposit)
+    print(f"Payment expires: {payment_expiration(deposit)}")
+    wallet, tx, max_fee, max_total = prepare_mainnet_payment(payment)
 
-    wallet_name = os.getenv("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
-    max_fee = int(os.getenv("WALLET_MAX_FEE_SATS", "1000"))
-    max_total = int(os.getenv("WALLET_MAX_TOTAL_SATS", "0"))
-    wallet = WalletService(wallet_name, "bitcoin", allow_mainnet=True)
-
-    tx = wallet.prepare_payment(payment.address, payment.amount_sats)
-    wallet.validate_payment(tx, payment, max_fee, max_total)
-
-    print("\n=== Deposit Details ===")
-    print(f"Deposit ID: {deposit.id}")
-    print(f"Price USD:  {deposit.price_usd}")
-    print(f"VAT rate:   {deposit.vat_rate}")
-    print(f"VAT mode:   {deposit.vat_mode}")
-    print(f"Expires at: {payment_expiration(deposit)}")
-
-    print_transaction(tx, payment.address)
-    print(f"Maximum fee:   {max_fee:,} sats")
-    print(f"Maximum total: {max_total:,} sats")
-    print("Do not pay previously attempted deposits, including from earlier sessions.")
-
-    if input("Type PAY to approve this real Bitcoin payment: ").strip() != "PAY":
+    if not confirm_payment():
         return
 
     verify_deposit(client, deposit)
     attempted_deposits.add(deposit_id)
-
     txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
-
     print(f"Transaction ID: {txid}")
     print(f"Explorer: https://mempool.space/tx/{txid}")
     print("Check deposit status before making another payment.")
@@ -342,17 +321,26 @@ def get_pricing(client: NoctHost) -> None:
         )
 
 
-def get_provisioning_quote(client: NoctHost) -> None:
+def select_quote(client: NoctHost) -> tuple[Quote, int]:
     provider_id = input("Infrastructure provider ID: ").strip()
     plan_id = input("Plan ID: ").strip()
     region_id = input("Region ID: ").strip()
     os_id = int(input("OS ID [2284 - Ubuntu 24.04]: ").strip() or "2284")
 
-    if not provider_id or not plan_id or not region_id:
-        raise ValueError("Provider, plan and region are required.")
+    if not provider_id or not plan_id or not region_id or os_id <= 0:
+        raise ValueError("Provider, plan, region and valid OS ID are required.")
 
+    return fetch_quote(client, provider_id, plan_id, region_id, os_id), os_id
+
+
+def fetch_quote(client: NoctHost, provider_id: str, plan_id: str, region_id: str, os_id: int) -> Quote:
     data = client.servers.quote(plan_id=plan_id, region_id=region_id, provider_id=provider_id, os_id=os_id, billing_cycle=BillingCycle.HOURLY.value, auto_backup=False, public_ipv4=True)
-    print_response(Quote.model_validate(data))
+    return Quote.model_validate(data)
+
+
+def get_provisioning_quote(client: NoctHost) -> None:
+    quote, _ = select_quote(client)
+    print_response(quote)
     print("Quote only. No server has been created.")
 
 
@@ -388,6 +376,78 @@ def get_server(client: NoctHost) -> None:
     print_response(server)
 
 
+def validate_quote(quote: Quote, max_hourly: Decimal) -> None:
+    if quote.refusal or not quote.covers:
+        raise ValueError(quote.refusal or "Insufficient account balance.")
+
+    if not quote.public_ipv4 or quote.billing_cycle != BillingCycle.HOURLY:
+        raise ValueError("Only hourly rentals with public IPv4 are supported.")
+
+    if not max_hourly.is_finite() or not 0 < quote.hourly_price <= max_hourly:
+        raise ValueError("Hourly price exceeds the configured limit.")
+
+    if quote.first_charge_usd != 0 or quote.backup_hourly_price != 0:
+        raise ValueError("Unexpected additional provisioning charges.")
+
+
+def launch_server(client: NoctHost) -> None:
+    quote, os_id = select_quote(client)
+    print("\n=== Provisioning Quote ===")
+    print_response(quote)
+
+    max_hourly = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
+    validate_quote(quote, max_hourly)
+
+    hostname = input("Hostname [agent-server]: ").strip() or "agent-server"
+    default_key = os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
+    key_path = Path(input(f"SSH public key path [{default_key}]: ").strip() or default_key).expanduser()
+    ssh_key = key_path.read_text().strip()
+
+    if not ssh_key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")):
+        raise ValueError("Invalid or unsupported SSH public key.")
+
+    # NoctHost requires a password even with SSH password login disabled.
+    request = ServerLaunchRequest(label=hostname, plan_id=quote.plan_id, region_id=quote.region_id, provider_id=quote.provider_id, os_id=os_id, password=secrets.token_urlsafe(24) + "Aa1!", ssh_key=ssh_key, ssh_password_login=False, billing_cycle=BillingCycle.HOURLY, auto_backup=False)
+
+    print(f"Hostname: {hostname}")
+    print(f"OS ID: {os_id}")
+    print(f"SSH public key: {key_path}")
+    print(f"Hourly cost: ${quote.hourly_price}")
+    print(f"Maximum hourly cost: ${max_hourly}")
+    print("Billing continues until termination, even when stopped.")
+
+    if os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").strip().lower() != "true":
+        print("Provisioning disabled. No server has been created.")
+        return
+
+    if input("Type 'yes' to provision this server: ").strip() != "yes":
+        return
+
+    current = fetch_quote(client, request.provider_id, request.plan_id, request.region_id, os_id)
+    validate_quote(current, max_hourly)
+    if (current.provider_id, current.plan_id, current.region_id, current.hourly_price) != (quote.provider_id, quote.plan_id, quote.region_id, quote.hourly_price):
+        raise ValueError("Quote changed. Request a new quote.")
+
+    data = client.servers.create(label=request.label, plan_id=request.plan_id, region_id=request.region_id, provider_id=request.provider_id, os_id=request.os_id, password=request.password, ssh_key=request.ssh_key, ssh_password_login=False, billing_cycle=request.billing_cycle.value, auto_backup=False, public_ipv4=True)
+    print_response(Server.model_validate(data))
+    print("Server launch requested. Check server status before retrying.")
+
+
+def delete_server(client: NoctHost) -> None:
+    server_id = input("Server ID: ").strip()
+    if not server_id:
+        raise ValueError("Server ID cannot be empty.")
+
+    print_response(Server.model_validate(client.servers.get(server_id)))
+    if input("Type DELETE to permanently terminate this server: ").strip() != "DELETE":
+        return
+
+    response = client.servers.destroy(server_id)
+    if response.get("ok") is not True:
+        raise RuntimeError("Server termination was not acknowledged.")
+    print("Termination acknowledged. Check server status.")
+
+
 # CLI
 
 def print_menu() -> None:
@@ -414,6 +474,8 @@ def print_menu() -> None:
     print("\n--- Server Management ---")
     print("12. List servers")
     print("13. Get server details")
+    print("18. Launch server")
+    print("19. Terminate server")
 
     print("\n--- Bitcoin Payments ---")
     print("14. Create Bitcoin deposit")
@@ -486,6 +548,12 @@ def main():
 
                 case "17":
                     get_provisioning_quote(client)
+
+                case "18":
+                    launch_server(client)
+
+                case "19":
+                    delete_server(client)
 
                 case "0":
                     break
