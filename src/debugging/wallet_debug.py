@@ -1,15 +1,13 @@
-SATOSHIS_PER_BTC = 100_000_000
+from decimal import Decimal
 
+from bitcoinlib.wallets import WalletTransaction
 
-# AI generated print functions
+from wallet.payment_uri import SATOSHIS_PER_BTC
+
 
 def print_utxo_stats(utxos: list[dict]) -> None:
     print("\n=== UTXO Statistics ===")
     print(f"Number of UTXOs: {len(utxos)}")
-
-    if not utxos:
-        print("No UTXOs found.")
-        return
 
     for i, utxo in enumerate(utxos, start=1):
         print(f"\nUTXO {i}:")
@@ -19,70 +17,63 @@ def print_utxo_stats(utxos: list[dict]) -> None:
         print(f"  Value:          {utxo['value']:,} sats")
         print(f"  Confirmations:  {utxo['confirmations']}")
 
-    total_sats = sum(utxo["value"] for utxo in utxos)
-
-    confirmed_sats = sum(
-        utxo["value"]
-        for utxo in utxos
-        if utxo["confirmations"] > 0
-    )
-
-    unconfirmed_sats = total_sats - confirmed_sats
+    total = sum(u["value"] for u in utxos)
+    confirmed = sum(u["value"] for u in utxos if u["confirmations"] > 0)
 
     print("\n=== UTXO Summary ===")
-    print(f"  Confirmed:   {confirmed_sats:,} sats")
-    print(f"  Unconfirmed: {unconfirmed_sats:,} sats")
-    print(f"  Total value: {total_sats:,} sats")
-    print(f"  Total BTC:   {total_sats / SATOSHIS_PER_BTC:.8f}")
+    print(f"  Confirmed:   {confirmed:,} sats")
+    print(f"  Unconfirmed: {total - confirmed:,} sats")
+    print(f"  Total value: {total:,} sats")
+    print(f"  Total BTC:   {Decimal(total) / SATOSHIS_PER_BTC:.8f}")
 
 
-def print_transaction(transaction, recipient_address: str) -> None:
+def print_transaction(transaction: WalletTransaction, recipient_address: str) -> None:
+    wallet_addresses = set(transaction.hdwallet.addresslist())
+
     print("\n=== Transaction Details ===")
-
-    # Inputs
     print("\nTransaction inputs:")
 
     for i, tx_input in enumerate(transaction.inputs, start=1):
         print(f"\nInput {i}:")
         print(f"  Previous TXID: {tx_input.prev_txid.hex()}")
-        print(f"  Output index:  {tx_input.output_n}")
+        print(f"  Output index:  {tx_input.output_n_int}")
         print(f"  Address:       {tx_input.address}")
-        print(f"  Key path:      {getattr(tx_input, 'key_path', 'Unknown')}")
         print(f"  Value:         {tx_input.value:,} sats")
 
-    # Outputs
     print("\nTransaction outputs:")
 
-    payment_amount = 0
-    other_output_amount = 0
+    payment = 0
+    change = 0
+    other = 0
 
-    for i, tx_output in enumerate(transaction.outputs, start=1):
-        if tx_output.address == recipient_address:
+    for i, output in enumerate(transaction.outputs, start=1):
+        if output.address == recipient_address:
             output_type = "Recipient"
-            payment_amount += tx_output.value
+            payment += output.value
+        elif output.address in wallet_addresses:
+            output_type = "Change"
+            change += output.value
         else:
-            output_type = "Other (expected change)"
-            other_output_amount += tx_output.value
+            output_type = "Unknown"
+            other += output.value
 
         print(f"\nOutput {i}:")
         print(f"  Type:    {output_type}")
-        print(f"  Address: {tx_output.address}")
-        print(f"  Value:   {tx_output.value:,} sats")
+        print(f"  Address: {output.address}")
+        print(f"  Value:   {output.value:,} sats")
 
-    # Calculate totals
     total_inputs = sum(i.value for i in transaction.inputs)
     total_outputs = sum(o.value for o in transaction.outputs)
-
     fee = total_inputs - total_outputs
-    total_cost = payment_amount + fee
 
-    # Summary
     print("\n=== Transaction Summary ===")
-    print(f"  Number of inputs:  {len(transaction.inputs)}")
-    print(f"  Number of outputs: {len(transaction.outputs)}")
-    print(f"  Total inputs:      {total_inputs:,} sats")
-    print(f"  Total outputs:     {total_outputs:,} sats")
-    print(f"  Payment:           {payment_amount:,} sats")
-    print(f"  Expected change:   {other_output_amount:,} sats")
-    print(f"  Network fee:       {fee:,} sats")
-    print(f"  Total cost:        {total_cost:,} sats")
+    print(f"  Total inputs:  {total_inputs:,} sats")
+    print(f"  Total outputs: {total_outputs:,} sats")
+    print(f"  Payment:       {payment:,} sats")
+    print(f"  Change:        {change:,} sats")
+
+    if other:
+        print(f"  Other outputs: {other:,} sats")
+
+    print(f"  Network fee:   {fee:,} sats")
+    print(f"  Total cost:    {payment + other + fee:,} sats")
