@@ -92,18 +92,12 @@ def list_regions(provider: ComputeProvider, offer: ComputeOffer):
 
 
 def select_price(offer: ComputeOffer):
-    # Only include rental options implemented by the provider adapter.
-    prices = [
-        price for price in offer.prices
-        if price.rental_mode is not None
-    ]
-
     print("\n=== Billing Options ===")
 
-    for i, price in enumerate(prices, start=1):
+    for i, price in enumerate(offer.prices, start=1):
         print(f"{i}. ${price.amount}/{price.period.value} ({price.rental_mode.value})")
 
-    return select_option(prices)
+    return select_option(offer.prices)
 
 
 def print_server(server: ComputeServer) -> None:

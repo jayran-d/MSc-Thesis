@@ -3,11 +3,17 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, model_validator
 
+
 class BillingPeriod(str, Enum):
     HOURLY = "hourly"
     DAILY = "daily"
     MONTHLY = "monthly"
     ANNUALLY = "annually"
+
+
+class RentalMode(str, Enum):
+    FIXED = "fixed"
+    ONGOING = "ongoing"
 
 
 class ServerStatus(str, Enum):
@@ -20,18 +26,12 @@ class ServerStatus(str, Enum):
     TERMINATING = "terminating"
     TERMINATED = "terminated"
     UNKNOWN = "unknown"
-    
-class RentalMode(str, Enum):
-    FIXED = "fixed"
-    ONGOING = "ongoing"
 
 
 class Price(BaseModel):
     amount: Decimal = Field(gt=0)
     currency: str = "USD"
     period: BillingPeriod
-
-    # None means the price is informational, not a supported rental option.
     rental_mode: RentalMode | None = None
 
 
@@ -68,8 +68,9 @@ class ServerRequest(BaseModel):
     region_id: str | None = None
     hostname: str
     ssh_public_key: str
+
     billing_period: BillingPeriod
-    rental_mode: RentalMode = RentalMode.FIXED
+    rental_mode: RentalMode
     duration: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
