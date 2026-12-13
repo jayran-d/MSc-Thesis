@@ -5,7 +5,7 @@ from getpass import getpass
 from bitcoinlib.mnemonic import Mnemonic
 from bitcoinlib.wallets import wallet_exists
 from wallet.service import WalletService
-
+from debugging.wallet_debug import print_utxo_stats
 
 def main():
     name = os.environ.get("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
@@ -39,7 +39,7 @@ def main():
 
     print("\n=== Wallet UTXOs ===")
 
-    wallet.get_utxos()
+    print_utxo_stats(wallet.get_utxos())
 
 
 if __name__ == "__main__":

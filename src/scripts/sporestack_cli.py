@@ -256,7 +256,7 @@ def pay_invoice(client: SporeStackClient) -> None:
         raise ValueError("Invoice payment instructions changed.")
 
     attempted_invoices.add(invoice_id)
-    txid = wallet.execute_payment(tx, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
+    txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
     print(f"Transaction ID: {txid}")
     print("Save the TXID. Check invoice status and balance before attempting any further payment.")
 

@@ -452,6 +452,7 @@ def pay_deposit(client: NoctHost, deposits: dict[str, Deposit], attempted_deposi
 
     txid = wallet.execute_payment(
         transaction,
+        payment=payment,
         approved=True,
         max_fee_sats=max_fee_sats,
         max_total_sats=max_total_sats
