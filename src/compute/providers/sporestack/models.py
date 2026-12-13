@@ -4,10 +4,6 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 
-# ============================================================
-# Enums
-# ============================================================
-
 class Provider(str, Enum):
     DUMMY = "dummy"
     DIGITALOCEAN = "digitalocean"
@@ -28,10 +24,6 @@ class BillingCycle(str, Enum):
     MONTHLY = "monthly"
     ANNUALLY = "annually"
 
-
-# ============================================================
-# Resource discovery models
-# ============================================================
 
 class Flavor(BaseModel):
     slug: str
@@ -54,8 +46,7 @@ class Flavor(BaseModel):
 
     type: str = "vps"
     architecture: str = "x86_64"
-
-    features: list[str] = []
+    features: list[str] = Field(default_factory=list)
 
 
 class OperatingSystem(BaseModel):
@@ -67,14 +58,11 @@ class OperatingSystem(BaseModel):
     minimum_disk: int = 0
 
 
-# ============================================================
-# Token and invoice models
-# ============================================================
-
 class TokenCreateRequest(BaseModel):
     currency: Currency = Currency.BTC
     dollars: int
     code: str | None = None
+
 
 class TokenTopUpRequest(BaseModel):
     currency: Currency = Currency.BTC
@@ -86,9 +74,8 @@ class Invoice(BaseModel):
     payment_uri: str
     cryptocurrency: Currency
 
-    # Hosting credit in USD cents, not satoshis
+    # Hosting credit in USD cents.
     amount: int
-
     fiat_per_coin: Decimal
 
     created: int | None = None
@@ -113,9 +100,6 @@ class TokenBalance(BaseModel):
     cents: int
     usd: str
 
-# ============================================================
-# Server models
-# ============================================================
 
 class ServerLaunchRequest(BaseModel):
     provider: Provider
@@ -125,7 +109,7 @@ class ServerLaunchRequest(BaseModel):
     ssh_key: str
 
     days: int = Field(ge=1, le=90)
-    
+
     hostname: str = ""
     autorenew: bool = False
     billing_cycle: BillingCycle = BillingCycle.DAILY
@@ -150,7 +134,6 @@ class Server(BaseModel):
 
     running: bool = True
     autorenew: bool = False
-
     billing_cycle: BillingCycle = BillingCycle.DAILY
 
     created_at: int | None = None

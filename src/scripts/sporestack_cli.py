@@ -8,6 +8,7 @@ from pathlib import Path
 import config
 from compute.providers.sporestack.client import SporeStackClient, SporeStackError
 from compute.providers.sporestack.models import Invoice, Provider, ServerLaunchRequest
+from compute.providers.sporestack.payments import invoice_to_bitcoin_payment, verify_invoice
 from bitcoinlib.wallets import wallet_exists
 from wallet.service import WalletService
 from wallet.payment_uri import parse_bitcoin_payment_uri
@@ -203,62 +204,47 @@ def top_up_token(client: SporeStackClient) -> None:
     print("No BTC sent. Save the invoice ID for option 14.")
 
 
-def validate_invoice(invoice: Invoice, invoice_id: str) -> None:
-    if invoice.id != invoice_id or invoice.cryptocurrency.value != "btc" or invoice.amount != 500:
-        raise ValueError("Expected a $5 BTC invoice.")
-
-    if invoice.paid != 0 or invoice.expired or invoice.expires is None or invoice.expires <= time() + 120:
-        raise ValueError("Invoice paid, expired or too close to expiry.")
-
-
 def pay_invoice(client: SporeStackClient) -> None:
     print_header("Pay Invoice")
 
-    if os.getenv("ALLOW_MAINNET_PAYMENTS", "false").lower() != "true":
-        raise ValueError("Mainnet payments disabled in .env.")
+    if os.getenv("WALLET_ALLOW_MAINNET_PAYMENTS", "false").lower() != "true":
+        raise ValueError("Mainnet payments disabled.")
 
-    invoice_id = input("Existing $5 top-up invoice ID: ").strip()
+    invoice_id = input("Invoice ID: ").strip()
+
     if not invoice_id or invoice_id in attempted_invoices:
-        raise ValueError("Missing invoice ID or payment already attempted. Check invoice and transaction status.")
+        raise ValueError("Missing invoice ID or payment already attempted.")
 
     invoice = client.get_invoice(invoice_id)
-    validate_invoice(invoice, invoice_id)
-    payment = parse_bitcoin_payment_uri(invoice.payment_uri)
 
-    max_fee = int(os.getenv("MAX_MAINNET_FEE_SATS", "1000"))
-    max_total = int(os.getenv("MAX_MAINNET_TOTAL_SATS", "0"))
-    if max_fee < 0 or max_total < payment.amount_sats:
-        raise ValueError("Set valid mainnet spending limits in .env.")
+    if invoice.id != invoice_id:
+        raise ValueError("Invoice ID mismatch.")
+
+    payment = invoice_to_bitcoin_payment(invoice)
 
     wallet_name = os.getenv("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
-    if not wallet_exists(wallet_name):
-        raise ValueError("Create and back up your mainnet wallet first.")
+    max_fee = int(os.getenv("WALLET_MAX_FEE_SATS", "1000"))
+    max_total = int(os.getenv("WALLET_MAX_TOTAL_SATS", "0"))
+
     wallet = WalletService(wallet_name, "bitcoin", allow_mainnet=True)
+
     tx = wallet.prepare_payment(payment.address, payment.amount_sats)
-    fee = sum(i.value for i in tx.inputs) - sum(o.value for o in tx.outputs)
-
-    owned = set(wallet.wallet.addresslist())
-    external = [o for o in tx.outputs if o.address not in owned]
-    if len(external) != 1 or external[0].address != payment.address or external[0].value != payment.amount_sats:
-        raise ValueError("Transaction outputs do not match invoice.")
-
-    if not 0 <= fee <= max_fee or payment.amount_sats + fee > max_total:
-        raise ValueError("Transaction exceeds configured limits.")
+    wallet.validate_payment(tx, payment, max_fee, max_total)
 
     print_transaction(tx, payment.address)
-    print("Do not pay an invoice again if you previously attempted payment, even in another session.")
-    if input("Type PAY to approve this real Bitcoin transaction: ").strip() != "PAY":
+    print("Do not pay previously attempted invoices, including from earlier sessions.")
+
+    if input("Type PAY to approve: ").strip() != "PAY":
         return
 
-    current = client.get_invoice(invoice_id)
-    validate_invoice(current, invoice_id)
-    if current.payment_uri != invoice.payment_uri:
-        raise ValueError("Invoice payment instructions changed.")
+    verify_invoice(client, invoice)
 
     attempted_invoices.add(invoice_id)
+
     txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
+
     print(f"Transaction ID: {txid}")
-    print("Save the TXID. Check invoice status and balance before attempting any further payment.")
+    print("Check invoice status and balance before making another payment.")
 
 
 def get_balance(client: SporeStackClient) -> None:

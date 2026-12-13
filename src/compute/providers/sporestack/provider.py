@@ -19,7 +19,7 @@ class SporeStackProvider(ComputeProvider):
     def get_offers(self) -> list[ComputeOffer]:
         flavors = self.client.get_flavors()
 
-        # Only paid VPS offers, excluding dummy and deprecated providers.
+        # Exclude free, dummy and deprecated offers.
         return [
             self._to_compute_offer(flavor)
             for flavor in flavors
@@ -32,7 +32,6 @@ class SporeStackProvider(ComputeProvider):
         provider = Provider(offer.infrastructure_provider)
         operating_systems = self.client.get_operating_systems(provider)
 
-        # Only include operating systems that fit on the selected VPS.
         return [
             OperatingSystem(id=os.slug, name=os.name or os.slug)
             for os in operating_systems
@@ -43,36 +42,41 @@ class SporeStackProvider(ComputeProvider):
         provider = Provider(offer.infrastructure_provider)
         regions = self.client.get_available_regions(provider, offer.id)
 
-        # SporeStack returns region slugs rather than display names.
         return [Region(id=region, name=region) for region in regions]
 
     def provision_server(self, request: ServerRequest) -> ComputeServer:
-        if request.rental_mode != RentalMode.FIXED:
-            raise ValueError("SporeStack only supports fixed rentals in this implementation.")
+        if request.offer.provider != self.name:
+            raise ValueError("Offer does not belong to SporeStack.")
 
-        if request.billing_period != BillingPeriod.DAILY:
-            raise ValueError("Only daily SporeStack provisioning is supported for now.")
+        if request.rental_mode != RentalMode.FIXED or request.billing_period != BillingPeriod.DAILY or request.duration is None:
+            raise ValueError("SporeStack currently supports fixed daily rentals only.")
 
-        if request.duration is None:
-            raise ValueError("SporeStack requires a rental duration.")
-        
-        # Convert the generic request into SporeStack's launch request.
+        provider = Provider(request.offer.infrastructure_provider)
+
         launch_request = ServerLaunchRequest(
-            provider=Provider(request.offer.infrastructure_provider),
+            provider=provider,
             flavor=request.offer.id,
             operating_system=request.operating_system_id,
             region=request.region_id,
             ssh_key=request.ssh_public_key,
             days=request.duration,
             hostname=request.hostname,
-            autorenew=False,  # Prevent automatic rental charges.
+            autorenew=False,
             billing_cycle=BillingCycle.DAILY
         )
 
+        price = next((p for p in request.offer.prices if p.period == BillingPeriod.DAILY and p.rental_mode == RentalMode.FIXED and p.currency == "USD"), None)
+
+        if price is None:
+            raise ValueError("Offer has no supported daily price.")
+
+        total_cost_cents = price.amount * 100 * request.duration
+
+        if self.client.get_balance().cents < total_cost_cents:
+            raise ValueError("Insufficient SporeStack balance.")
+
         response = self.client.launch_server(launch_request)
 
-        # SporeStack's launch response only contains the machine ID.
-        # Full server details can be retrieved through get_server().
         return ComputeServer(
             id=response.machine_id,
             provider=self.name,
@@ -95,17 +99,11 @@ class SporeStackProvider(ComputeProvider):
         self.client.delete_server(server_id)
 
     def _to_compute_offer(self, flavor: Flavor) -> ComputeOffer:
-
-        # SporeStack uses daily prices in USD cents so we divide by 100
+        # Daily prices are USD cents; monthly and annual prices are USD.
         prices = [
-            Price(
-                amount=Decimal(flavor.price) / 100,
-                period=BillingPeriod.DAILY,
-                rental_mode=RentalMode.FIXED # We only support fixed for now
-            )
+            Price(amount=Decimal(flavor.price) / 100, period=BillingPeriod.DAILY, rental_mode=RentalMode.FIXED)
         ]
 
-        # Monthly and annual prices are already expressed in USD.
         if flavor.monthly_price > 0:
             prices.append(Price(amount=flavor.monthly_price, period=BillingPeriod.MONTHLY))
 
@@ -132,11 +130,11 @@ class SporeStackProvider(ComputeProvider):
         if server.deleted_at:
             status = ServerStatus.TERMINATED
         elif server.suspended_at:
-            status = ServerStatus.UNKNOWN
+            status = ServerStatus.SUSPENDED
         elif server.running and (server.ipv4 or server.ipv6):
             status = ServerStatus.RUNNING
         elif server.running:
-            # SporeStack may report running before assigning an IP.
+            # Running may be reported before an IP is assigned.
             status = ServerStatus.PROVISIONING
         else:
             status = ServerStatus.UNKNOWN
@@ -150,13 +148,9 @@ class SporeStackProvider(ComputeProvider):
             offer_id=server.flavor_slug,
             operating_system_id=server.operating_system,
             region_id=server.region or None,
-
-            # Normalize SporeStack's empty address strings to None.
             ipv4=server.ipv4 or None,
             ipv6=server.ipv6 or None,
             ssh_host=server.ipv4 or server.ipv6 or None,
-
-            # SporeStack returns Unix timestamps in seconds.
             created_at=server.created_at,
             expires_at=server.expiration,
             autorenew=server.autorenew
