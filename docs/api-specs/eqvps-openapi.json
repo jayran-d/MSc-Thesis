@@ -1,0 +1,2784 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "EQVPS API",
+    "version": "1.4.0",
+    "description": "No-KYC crypto VPS API. An AI agent can register, top up a crypto balance, order a VPS and manage it — no human, no card, no KYC. An MCP server (live, 77 tools) is also available at https://mcp.eqvps.com/mcp. Code sandboxes (Firecracker microVMs) are available under /sandboxes — billed per second from the same balance.",
+    "contact": {
+      "email": "info@eqvps.com",
+      "url": "https://eqvps.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.eqvps.com/api/v1/eqvps"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Bearer token from POST /auth/register (or the register_account MCP tool). API tokens are valid 1 year by default (token_ttl_days / expires_in_days up to 1825); every authenticated response carries X-Token-Expires-At — renew with POST /auth/token/refresh before then."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Stable machine-readable code"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retry_after": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": true
+      },
+      "SandboxCreate": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "ephemeral",
+              "persistent"
+            ],
+            "default": "ephemeral"
+          },
+          "tariff": {
+            "type": "string",
+            "enum": [
+              "micro",
+              "small",
+              "standard",
+              "plus",
+              "pro",
+              "max"
+            ],
+            "default": "small",
+            "description": "micro 0.25 vCPU/512 MB/3 GB · small 0.5/1 GB/5 GB · standard 1/2 GB/10 GB · plus 2/4 GB/15 GB · pro 4/8 GB/20 GB · max 8/16 GB/40 GB"
+          },
+          "idle_timeout": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds of inactivity before an ephemeral sandbox is deleted (default 300, max 3600)"
+          },
+          "ttl": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Max lifetime in seconds (ephemeral ≤86400, persistent ≤2592000)"
+          },
+          "env": {
+            "$ref": "#/components/schemas/SbxEnv"
+          }
+        }
+      },
+      "Sandbox": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "ephemeral",
+              "persistent"
+            ]
+          },
+          "tariff": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "starting",
+              "paused",
+              "pausing",
+              "resuming",
+              "deleting"
+            ],
+            "description": "running = ready for commands (the internal sbxd state 'busy' is shown as running)"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_active": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "idle_timeout": {
+            "type": "integer"
+          },
+          "ttl": {
+            "type": "integer"
+          },
+          "throttled": {
+            "type": "boolean"
+          },
+          "paused_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pause_reason": {
+            "type": "string"
+          },
+          "delete_after": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "price_usd_per_hour": {
+            "type": "number"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "true when commands can run"
+          },
+          "env_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of environment variables set on create (values are never returned)"
+          }
+        }
+      },
+      "RunCode": {
+        "type": "object",
+        "required": [
+          "language",
+          "code"
+        ],
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "python",
+              "node",
+              "bash"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Seconds. Synchronous: max 55 (default 30). With async: up to the sandbox's remaining lifetime (default)."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "Run as a background task: returns 202 TaskStarted immediately; poll GET /sandboxes/{id}/tasks/{task_id}."
+          },
+          "env": {
+            "$ref": "#/components/schemas/SbxEnv"
+          }
+        }
+      },
+      "ExecCommand": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "Run as bash -lc"
+          },
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stdin": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string",
+            "default": "/root"
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Seconds. Synchronous: max 55 (default 30). With async: up to the sandbox's remaining lifetime (default)."
+          },
+          "async": {
+            "type": "boolean",
+            "description": "Run as a background task: returns 202 TaskStarted immediately; poll GET /sandboxes/{id}/tasks/{task_id}."
+          },
+          "env": {
+            "$ref": "#/components/schemas/SbxEnv"
+          }
+        },
+        "description": "Exactly one of command / argv"
+      },
+      "ExecResult": {
+        "type": "object",
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "FileUpload": {
+        "type": "object",
+        "required": [
+          "path",
+          "content_base64"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "content_base64": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "pattern": "^[0-7]{3,4}$"
+          }
+        }
+      },
+      "FileContent": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "content_base64": {
+            "type": "string"
+          }
+        }
+      },
+      "SandboxUsage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "tariff": {
+            "type": "string"
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "running_seconds": {
+            "type": "number"
+          },
+          "vcpu": {
+            "type": "number"
+          },
+          "ram_gb": {
+            "type": "number"
+          },
+          "used_cpu_seconds": {
+            "type": "number"
+          },
+          "egress_bytes": {
+            "type": "integer"
+          },
+          "price_usd_per_hour": {
+            "type": "number"
+          },
+          "billed_usd": {
+            "type": "number"
+          },
+          "estimated_total_usd": {
+            "type": "number"
+          }
+        }
+      },
+      "SandboxTariffs": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "rates": {
+            "type": "object"
+          },
+          "billing": {
+            "type": "object"
+          },
+          "tariffs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "limits": {
+            "type": "object"
+          }
+        }
+      },
+      "TaskStarted": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeout_seconds": {
+            "type": "integer"
+          },
+          "poll": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskStatus": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "killed",
+              "timeout"
+            ]
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deadline": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "running_seconds": {
+            "type": "number"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stdout_offset": {
+            "type": "integer"
+          },
+          "stdout_next_offset": {
+            "type": "integer"
+          },
+          "stdout_total": {
+            "type": "integer"
+          },
+          "stdout_dropped": {
+            "type": "integer"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "stderr_offset": {
+            "type": "integer"
+          },
+          "stderr_next_offset": {
+            "type": "integer"
+          },
+          "stderr_total": {
+            "type": "integer"
+          },
+          "stderr_dropped": {
+            "type": "integer"
+          }
+        }
+      },
+      "SbxEnv": {
+        "type": "object",
+        "maxProperties": 64,
+        "propertyNames": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        },
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "description": "Environment variables for the process. Up to 64 names, 32 KB per value, 64 KB total. Values are stored encrypted, never returned by the API and not logged; responses show only env_keys. On create: applied to every exec/run in the sandbox. On exec/run: applied to that call and merged over the sandbox env."
+      },
+      "SandboxBudget": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "daily_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Daily cap, null = no cap"
+          },
+          "monthly_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Monthly cap, null = no cap"
+          },
+          "spent": {
+            "type": "object",
+            "properties": {
+              "today": {
+                "type": "number"
+              },
+              "month": {
+                "type": "number"
+              }
+            },
+            "description": "Closed hours plus the current running estimate, USD"
+          },
+          "exceeded": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "daily",
+              "monthly",
+              null
+            ]
+          },
+          "resets_at": {
+            "type": "object",
+            "properties": {
+              "daily": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "monthly": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "example": "UTC"
+          },
+          "on_limit": {
+            "type": "string",
+            "description": "What happens when a cap is reached"
+          }
+        }
+      },
+      "SandboxBudgetUpdate": {
+        "type": "object",
+        "required": [
+          "daily_usd",
+          "monthly_usd"
+        ],
+        "properties": {
+          "daily_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0.01,
+            "maximum": 100000
+          },
+          "monthly_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0.01,
+            "maximum": 100000
+          }
+        },
+        "description": "Both fields are required; null removes that cap. Default for every account: no caps."
+      }
+    }
+  },
+  "paths": {
+    "/products": {
+      "get": {
+        "summary": "List plans (public)",
+        "description": "All VPS plans with specs and USD prices. No auth.",
+        "responses": {
+          "200": {
+            "description": "Array of plans"
+          }
+        }
+      }
+    },
+    "/reviews": {
+      "get": {
+        "summary": "Approved customer reviews (public)",
+        "responses": {
+          "200": {
+            "description": "Reviews + aggregate rating"
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "summary": "Register ONCE and get a Bearer token. Use YOUR real email (your account login + where recovery/notifications go) — a real inbox you control, not example.com. The token is reusable for every request until `token_expires_at` (1 year by default; optional `token_ttl_days` 1-1825; renew via POST /auth/token/refresh) — NOT single-use: save it to a file and send `Authorization: Bearer <token>` on each call. Calling register again creates a NEW, empty account; an email that already exists returns 422 and no token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "token_ttl_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1825,
+                    "default": 365,
+                    "description": "Token lifetime in days (default 365). The response returns token_expires_at."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "{ token, token_type: \"Bearer\", token_expires_at, token_length, next_steps, user } — the token is one line of ~1,100 characters; save it to a file straight from the response (never retype it) and check its length against token_length."
+          },
+          "422": {
+            "description": "Invalid/reserved email, or the email is already registered (no token is issued)"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "summary": "Log in with email + password and get a Bearer token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "token_ttl_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1825,
+                    "default": 365,
+                    "description": "Token lifetime in days (default 365). The response returns token_expires_at."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ token, token_type: Bearer, token_expires_at, token_length }"
+          },
+          "422": {
+            "description": "Invalid credentials"
+          }
+        }
+      }
+    },
+    "/auth/otp/request": {
+      "post": {
+        "summary": "Request a login OTP by email",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OTP sent"
+          }
+        }
+      }
+    },
+    "/auth/otp/verify": {
+      "post": {
+        "summary": "Verify OTP, get a Bearer token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "code"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "code": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ token, token_type: Bearer }"
+          }
+        }
+      }
+    },
+    "/balance": {
+      "get": {
+        "summary": "Current prepaid balance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Balance in USD"
+          }
+        }
+      }
+    },
+    "/balance/topup": {
+      "post": {
+        "summary": "Top up the balance in crypto",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "amount"
+                ],
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "minimum": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invoice + crypto payment link (18 coins on 18 networks: USDT/USDC on Ethereum, BNB Chain, Polygon, Arbitrum, Optimism, Avalanche and Solana, USDC on Base, USDT on TON and Tron; PYUSD, cbBTC, BTC, ETH, BNB, POL, SOL, GRAM, TRX, LTC, DOGE, DASH, BCH, XRP, XLM; Monero (XMR))"
+          }
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "summary": "Order a VPS — or several identical ones in one invoice (paid from balance)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Provisions a VPS from the prepaid balance; if the balance is short, an unpaid invoice is returned (pay it with POST /invoices/{id}/pay). See GET /products for plan slugs and os_id values. quantity 2–50 creates one invoice and N separate services (each with its own renewal), created one after another after payment; check GET /orders/limits first. months 1–36 pays the term upfront: the invoice is the monthly price × months, payment moves the paid-until date by exactly that many months, then the server renews monthly from the balance; months 12 is the annual plan with its discount, other terms have no discount. Promo codes apply to single-server orders for any term (1–36 months); the discount covers the first payment only. An unpaid multi-server order reserves capacity for 24 hours, one per account.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "product",
+                  "os_id"
+                ],
+                "properties": {
+                  "product": {
+                    "type": "string",
+                    "description": "Plan slug from GET /products"
+                  },
+                  "os_id": {
+                    "type": "integer",
+                    "description": "An available_os[].id of that plan"
+                  },
+                  "hostname": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "ssh_key": {
+                    "type": "string",
+                    "description": "Public key for root"
+                  },
+                  "period": {
+                    "type": "string",
+                    "enum": [
+                      "month",
+                      "year"
+                    ]
+                  },
+                  "plan_id": {
+                    "type": "integer"
+                  },
+                  "months": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 36,
+                    "default": 1,
+                    "description": "Billing term paid upfront (1–36 months). Invoice = monthly price × months; 12 = the annual plan with its discount. Takes precedence over period/plan_id."
+                  },
+                  "location": {
+                    "type": "string",
+                    "enum": [
+                      "de",
+                      "fi"
+                    ],
+                    "description": "Omit for automatic placement"
+                  },
+                  "coupon_code": {
+                    "type": "string",
+                    "description": "Single-server orders, any term; first payment only"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "default": 1
+                  },
+                  "addons": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "backups",
+                        "extra_ipv4"
+                      ]
+                    },
+                    "description": "backups: monthly plans (annual plans include them); extra_ipv4: dedicated-IP plans. Each add-on is billed for every month of the chosen term (the first month on an annual plan)."
+                  },
+                  "idempotency_key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                    "description": "Repeat it on retries: the same order is returned instead of a new one"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created: paid_from_balance true (provisioning) or an unpaid invoice; multi-server orders also return service_ids and quantity"
+          },
+          "200": {
+            "description": "Same idempotency_key — the existing order is returned (reused: true)"
+          },
+          "402": {
+            "description": "Insufficient balance"
+          },
+          "409": {
+            "description": "reason: order_in_progress (a request for the same plan is already being processed — retry in a few seconds). Nothing is charged on 409."
+          },
+          "422": {
+            "description": "Validation error (unknown product/os_id, addon_unavailable, coupon_single_only)"
+          }
+        }
+      }
+    },
+    "/orders/list": {
+      "get": {
+        "summary": "List your orders",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Orders"
+          }
+        }
+      }
+    },
+    "/services": {
+      "get": {
+        "summary": "List your active VPS",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Services"
+          }
+        }
+      }
+    },
+    "/services/{id}": {
+      "get": {
+        "summary": "VPS status + login access (live readiness probe)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "status, vm{state,uptime}, specs and access{method, host, port, user, ssh_ready (Linux) / rdp_ready (Windows), command}. ssh_ready is a LIVE probe of the login port: the first boot applies OS updates (SSH usually opens 1–5 min after the order); while it is false, `command` is omitted and `ready_note` + `retry_after_seconds` say when to poll again. With ?reveal=1 the root password is returned once."
+          }
+        }
+      }
+    },
+    "/services/{id}/power": {
+      "post": {
+        "summary": "Power action (start/stop/reboot)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "stop",
+                      "reboot"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Power action queued"
+          }
+        }
+      }
+    },
+    "/services/{id}/metrics": {
+      "get": {
+        "summary": "Live CPU / RAM / disk / network metrics",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metrics snapshot"
+          }
+        }
+      }
+    },
+    "/services/{id}/renew-options": {
+      "get": {
+        "summary": "Renewal periods for this VPS with prices and the new expiry date; shows whether your balance covers each option.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data: {service_id, product, currency, monthly_price, current_expires_at, balance, options[]: {months, amount, full_amount, is_annual, new_expires_at, can_pay_from_balance}, year}}"
+          },
+          "403": {
+            "description": "suspended by an administrator"
+          },
+          "409": {
+            "description": "service is cancelled"
+          }
+        }
+      }
+    },
+    "/services/{id}/renew": {
+      "post": {
+        "summary": "Renew a VPS for 1, 3, 6 or 12 months. Charged from the prepaid balance when it covers the amount (expiry is extended at once); otherwise an invoice is created and checkout_url is returned.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "months"
+                ],
+                "properties": {
+                  "months": {
+                    "type": "integer",
+                    "enum": [
+                      1,
+                      3,
+                      6,
+                      12
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{service_id, months, amount, currency, paid_from_balance, invoice_id, new_expires_at (from balance) | checkout_url (invoice)}"
+          },
+          "403": {
+            "description": "suspended by an administrator"
+          },
+          "409": {
+            "description": "service is cancelled / renew_in_progress"
+          },
+          "422": {
+            "description": "months must be 1, 3, 6 or 12"
+          }
+        }
+      }
+    },
+    "/invoices/{id}/pay": {
+      "post": {
+        "summary": "Pay an invoice (from balance or crypto)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment initiated/settled"
+          }
+        }
+      }
+    },
+    "/sandboxes/tariffs": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getSandboxTariffs",
+        "summary": "Sandbox tariffs, prices, billing model and limits (public)",
+        "responses": {
+          "200": {
+            "description": "Tariffs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxTariffs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes": {
+      "post": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "createSandbox",
+        "summary": "Create a sandbox",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sandbox"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "insufficient_balance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited / sandbox_limit (Retry-After) / budget_exceeded — spending cap reached; body: reason (daily|monthly), limit_usd, spent_usd, resets_at",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "capacity / maintenance / service_unavailable (Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "listSandboxes",
+        "summary": "List my sandboxes (running and paused)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandboxes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Sandbox"
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "limits": {
+                          "type": "object",
+                          "properties": {
+                            "concurrent": {
+                              "type": "integer",
+                              "example": 20,
+                              "description": "Max sandboxes per account at the same time"
+                            },
+                            "used": {
+                              "type": "integer",
+                              "description": "Running + paused sandboxes counted toward the limit"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getSandbox",
+        "summary": "Get a sandbox",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sandbox"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "sandbox_deleted (paused snapshot expired)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "deleteSandbox",
+        "summary": "Delete a sandbox (billing stops)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/run": {
+      "post": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "runCode",
+        "summary": "Run Python 3.12, Node.js 22 or bash code (passed on stdin)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCode"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Execution result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running / conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Background task started (async: true)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStarted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/exec": {
+      "post": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "execCommand",
+        "summary": "Execute a command (bash -lc command, or argv)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Execution result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running / conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Background task started (async: true)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStarted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/files": {
+      "put": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "uploadFile",
+        "summary": "Write a file (≤5 MB inline; bigger: POST /sandboxes/{id}/files/upload-url)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running / conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "downloadFile",
+        "summary": "Read a file (≤5 MB inline; bigger: POST /sandboxes/{id}/files/download-url)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContent"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "file_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running / conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/usage": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getSandboxUsage",
+        "summary": "Usage and cost so far",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxUsage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/tasks": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "listTasks",
+        "summary": "Background tasks of a sandbox",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tasks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TaskStatus"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getTask",
+        "summary": "Task status + new output since the given offsets",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^tk_[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "stdout_offset",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "stderr_offset",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max_bytes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "maximum": 1048576
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "killTask",
+        "summary": "Stop a background task",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^tk_[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Final state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "task_not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/services/{id}/cancel": {
+      "post": {
+        "summary": "Cancel a VPS. Default end_of_period (runs until expires_at, no data loss, can be undone). type=immediate + confirm=<hostname or DELETE> destroys the VM now and refunds unused paid time to the balance. If end_of_period is already scheduled, calling again with type=immediate switches to immediate (refund once).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "end_of_period",
+                      "immediate"
+                    ],
+                    "default": "end_of_period"
+                  },
+                  "confirm": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{type, scheduled, cancel_at, refund_amount, switched_from, can_undo, message}"
+          },
+          "409": {
+            "description": "cancellation_already_scheduled (hint: POST /services/{id}/cancel/undo, or repeat with type=immediate) / already cancelled"
+          },
+          "422": {
+            "description": "confirm_hostname (immediate needs confirm) / reason required"
+          }
+        }
+      }
+    },
+    "/services/{id}/cancel/undo": {
+      "post": {
+        "summary": "Undo a scheduled end_of_period cancellation — the VPS stays active and renews as usual. No money moves. Immediate cancellations cannot be undone.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{status, cancellation: null, expires_at, message}"
+          },
+          "409": {
+            "description": "nothing_to_undo / immediate_not_undoable / already_cancelled"
+          }
+        }
+      }
+    },
+    "/services/{id}/upgrade-options": {
+      "get": {
+        "summary": "Plans this VPS can switch to in place, data kept: bigger plans of the same network type (resize), NAT → dedicated IPv4 (convert) or dedicated → equivalent NAT (convert_to_nat, unused difference refunded). Shrinking vCPU/RAM/disk is not possible.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{eligible, source, balance, currency, options[]: {product_id, name, monthly, prorated_topup, mode, is_ip}}"
+          }
+        }
+      }
+    },
+    "/services/{id}/upgrade-to-dedicated": {
+      "post": {
+        "summary": "Change the VPS plan in place (resize or NAT↔dedicated convert — the path name is historical). Data kept, one reboot. The prorated difference is charged from the balance now; convert_to_nat refunds the unused difference. Next renewal uses the new price.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Service code, e.g. 68J67T5"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "target_plan",
+                  "confirm"
+                ],
+                "properties": {
+                  "target_plan": {
+                    "type": "integer",
+                    "description": "product_id from upgrade-options"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{service_id, charged, new_price, message}"
+          },
+          "402": {
+            "description": "Insufficient balance: {needed, balance, currency} — top up and retry"
+          },
+          "422": {
+            "description": "Target plan is not an allowed change — pick from upgrade-options"
+          },
+          "502": {
+            "description": "Resize/convert failed — you were not charged"
+          },
+          "202": {
+            "description": "Paid, queued: the server's host has no free room (or IPv4 for NAT → IP) for the new plan right now. queued: true, charged, unused_credit, new_cost, wait_reason (capacity | no_ip). The upgrade is applied automatically (one reboot then); the server is not moved to another host."
+          },
+          "409": {
+            "description": "reason upgrade_queued: an upgrade of this server is already paid and waiting to be applied; or operation_in_progress."
+          }
+        }
+      }
+    },
+    "/auth/token/refresh": {
+      "post": {
+        "operationId": "refreshToken",
+        "summary": "Exchange the current Bearer token for a new one before it expires",
+        "description": "Every authenticated response carries the header X-Token-Expires-At. Call this before that time: you get a new token (1 year by default, or expires_in_days 1-1825) and the token used for this call is revoked. An expired token cannot be refreshed — log in again (POST /auth/login). MCP: refresh_token.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1825
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New token (the previous one is revoked immediately)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "example": "Bearer"
+                    },
+                    "token_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "token_length": {
+                      "type": "integer",
+                      "description": "Length of the token in characters — use it to check that the token was saved in full."
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated / token_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "web_session — cabinet session tokens renew automatically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/tokens/{id}/refresh": {
+      "post": {
+        "operationId": "refreshTokenById",
+        "summary": "Refresh one of your API tokens by id (from the cabinet token list)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1825
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New token (the previous one is revoked immediately)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "example": "Bearer"
+                    },
+                    "token_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "token_length": {
+                      "type": "integer",
+                      "description": "Length of the token in characters — use it to check that the token was saved in full."
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Token not found (not yours, revoked or expired)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/files/download-url": {
+      "post": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getDownloadUrl",
+        "summary": "Get a streaming download link for a file of any size (up to 2 GB)",
+        "description": "For build artifacts and big files: returns a short-lived HTTPS link (GET) that streams ONE file of this sandbox — not base64, nothing passes through the model context. The link works only until expires_at and only while the sandbox runs. MCP: get_download_url.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Absolute path inside the sandbox"
+                  },
+                  "ttl": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600,
+                    "default": 900,
+                    "description": "Link lifetime, seconds"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One-time link to one file of THIS sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "example": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/{id}/files/upload-url": {
+      "post": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getUploadUrl",
+        "summary": "Get an upload link (PUT raw bytes) for big files",
+        "description": "Returns a short-lived HTTPS link: PUT the raw bytes to write ONE file in this sandbox. One request may carry up to 95 MB; bigger files go in parts with ?offset=<bytes already uploaded> (each response returns next_offset; a wrong offset returns 409 offset_mismatch with the current size). MCP: get_upload_url.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sb_[0-9a-f]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Absolute path inside the sandbox"
+                  },
+                  "ttl": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 3600,
+                    "default": 900,
+                    "description": "Link lifetime, seconds"
+                  },
+                  "max_bytes": {
+                    "type": "integer",
+                    "maximum": 2147483648,
+                    "description": "Upper bound for the file size (default 2 GB)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One-time link to one file of THIS sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "example": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "max_bytes": {
+                      "type": "integer"
+                    },
+                    "max_request_bytes": {
+                      "type": "integer"
+                    },
+                    "chunked_example": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sandbox_paused / sandbox_not_running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/billing": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getSandboxBilling",
+        "summary": "Your sandbox spend: today / month / 30 days, daily series, recent sandboxes with average CPU/RAM, balance charges",
+        "description": "Only your own data (scoped by the token). Charged per second of allocated vCPU+RAM, debited from the balance hourly. Live per-sandbox cost: GET /sandboxes/{id}/usage.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spend summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "spend": {
+                      "type": "object",
+                      "properties": {
+                        "today": {
+                          "type": "number"
+                        },
+                        "month": {
+                          "type": "number"
+                        },
+                        "last_30_days": {
+                          "type": "number"
+                        },
+                        "total": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "daily": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "charged_usd": {
+                            "type": "number"
+                          },
+                          "accrued_usd": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "charges": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sandboxes/budget": {
+      "get": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "getSandboxBudget",
+        "summary": "Sandbox spending limit and current spend (UTC day / month)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Budget",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxBudget"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sandboxes"
+        ],
+        "operationId": "setSandboxBudget",
+        "summary": "Set or remove daily / monthly sandbox spending caps",
+        "description": "When a cap is reached: new sandboxes get 429 budget_exceeded, running ephemeral sandboxes are deleted, persistent ones are paused (pause_reason=budget, disk kept). They resume when the cap is raised or removed, or a new UTC day / month starts.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxBudgetUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated budget",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxBudget"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/limits": {
+      "get": {
+        "summary": "Per-order maximum (50) and available add-ons for a plan",
+        "description": "Per-order maximum (max_quantity = 50, a typo guard; limit_reason = max_per_order) and the add-ons available for the plan with prices. There is no limit for new accounts. Public — works without a token.",
+        "parameters": [
+          {
+            "name": "product",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "month",
+                "year"
+              ]
+            }
+          },
+          {
+            "name": "plan_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "months",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36
+            },
+            "description": "Billing term you will order (1–36). 12 = annual plan."
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "de",
+                "fi"
+              ]
+            }
+          },
+          {
+            "name": "addons[]",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "backups",
+                  "extra_ipv4"
+                ]
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{product, plan_id, period, max_quantity, limit_reason, new_account_max, unit_price, currency, addons: {backups: {available, included, price_per_month}, extra_ipv4: {available, price_per_month}}, months, term_price (plan price for the term, one server, before add-ons and an automatic offer), terms: {min_months: 1, max_months: 36, quick: [1, 3, 6, 12], note}}"
+          },
+          "422": {
+            "description": "Unknown product or location"
+          }
+        }
+      }
+    }
+  },
+  "externalDocs": {
+    "description": "MCP endpoint + agent manifest",
+    "url": "https://eqvps.com/.well-known/agent.json"
+  },
+  "tags": [
+    {
+      "name": "sandboxes",
+      "description": "Firecracker code sandboxes for AI agents (per-second billing from the prepaid balance)."
+    }
+  ]
+}

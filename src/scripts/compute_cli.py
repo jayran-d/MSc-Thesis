@@ -55,6 +55,7 @@ def list_offers(provider: ComputeProvider) -> list[ComputeOffer]:
             f"{offer.vcpu} vCPU | "
             f"{offer.memory_mb} MB RAM | "
             f"{offer.disk_gb} GB Disk | "
+            f"{offer.network_type.value} | "
             f"{prices}"
         )
 
@@ -197,6 +198,7 @@ def provision_server(provider: ComputeProvider) -> None:
     print(f"OS:             {operating_system.name}")
     print(f"Region:         {request.region_id}")
     print(f"Hostname:       {hostname}")
+    print(f"Network:        {offer.network_type.value}")
     print(f"Billing period: {price.period.value}")
     print(f"Rental mode:    {price.rental_mode.value}")
 
@@ -229,11 +231,15 @@ def list_servers(provider: ComputeProvider) -> None:
         return
 
     for server in servers:
+        ssh_endpoint = f"{server.ssh_host}:{server.ssh_port}" if server.ssh_host else "No SSH endpoint"
+
         print(
             f"{server.id} | "
             f"{server.hostname} | "
             f"{server.status.value} | "
-            f"{server.ipv4 or server.ipv6 or 'No IP'}"
+            f"{server.network_type.value} | "
+            f"{server.ipv4 or server.ipv6 or 'No IP'} | "
+            f"{ssh_endpoint}"
         )
 
 
