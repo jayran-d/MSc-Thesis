@@ -5,7 +5,7 @@ from getpass import getpass
 from bitcoinlib.mnemonic import Mnemonic
 from bitcoinlib.wallets import wallet_exists
 from wallet.service import WalletService
-
+from debugging.wallet_debug import print_utxo_stats
 
 def main():
     name = os.environ.get("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
@@ -31,6 +31,15 @@ def main():
     print(f"Wallet name: {name}")
     print(f"Receiving address: {wallet.get_receiving_address()}")
     print(f"Balance: {wallet.get_balance(refresh=True):,} sats")
+    
+    print("\n=== Wallet Addresses ===")
+
+    for address in wallet.wallet.addresslist():
+        print(address)
+
+    print("\n=== Wallet UTXOs ===")
+
+    print_utxo_stats(wallet.get_utxos())
 
 
 if __name__ == "__main__":

@@ -4,11 +4,11 @@ import secrets
 
 from decimal import Decimal
 
-from compute.models import *
-from compute.sporestack import SporeStackError
+from compute.providers.sporestack.models import Provider, Flavor, OperatingSystem, Currency, TokenInvoice, Invoice, TokenBalance, Server, ServerLaunchRequest, ServerLaunchResponse, BillingCycle
+from compute.providers.sporestack.client import SporeStackError
 
 
-class MockSSClient:
+class MockSporeStackClient:
 
     def __init__(self, payment_address: str) -> None:
         self.payment_address = payment_address
@@ -94,8 +94,7 @@ class MockSSClient:
 
         now = int(time.time())
 
-        # Simulated exchange rate: $100,000 per BTC
-        # fiat_per_coin = Decimal("100000")
+        # Artificial exchange rate for inexpensive Testnet4 experiments.
         fiat_per_coin = Decimal("1000000")
         amount_btc = Decimal(dollars) / fiat_per_coin
 

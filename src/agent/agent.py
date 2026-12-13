@@ -1,15 +1,9 @@
 from wallet.service import WalletService
-from compute.sporestack import SSClient
-
-REAL_BITCOIN_NETWORK = "bitcoin"
-TEST_BITCOIN_NETWORK = "testnet4"
 
 
 class Agent:
 
-    def __init__(self, agent_id: str, network: str = TEST_BITCOIN_NETWORK) -> None:
+    def __init__(self, agent_id: str, network: str = "testnet4") -> None:
         self.agent_id = agent_id
         self.network = network
-
         self.wallet = WalletService(wallet_name=f"agent_{agent_id}_wallet", network=network)
-        self.sporestack = SSClient()

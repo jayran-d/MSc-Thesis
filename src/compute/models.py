@@ -1,164 +1,109 @@
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
-# ============================================================
-# Enums
-# ============================================================
-
-class Provider(str, Enum):
-    DUMMY = "dummy"
-    DIGITALOCEAN = "digitalocean"
-    VULTR = "vultr"
-    SLOWSERVERS = "slowservers"
-    SPORESTACK_EU = "sporestack_eu"
-
-
-class Currency(str, Enum):
-    BTC = "btc"
-    XMR = "xmr"
-    BCH = "bch"
-    USDT = "usdt"
-
-
-class BillingCycle(str, Enum):
+class BillingPeriod(str, Enum):
+    HOURLY = "hourly"
     DAILY = "daily"
     MONTHLY = "monthly"
     ANNUALLY = "annually"
 
 
-# ============================================================
-# Resource discovery models
-# ============================================================
+class RentalMode(str, Enum):
+    FIXED = "fixed"
+    ONGOING = "ongoing"
 
-class Flavor(BaseModel):
-    slug: str
-    provider: Provider
 
-    cores: int = 1
-    memory: int
-    disk: int
+class ServerStatus(str, Enum):
+    PROVISIONING = "provisioning"
+    RUNNING = "running"
+    STOPPED = "stopped"
+    SUSPENDED = "suspended"
+    ARCHIVED = "archived"
+    FAILED = "failed"
+    TERMINATING = "terminating"
+    TERMINATED = "terminated"
+    UNKNOWN = "unknown"
 
-    # USD cents per day
-    price: int = 0
 
-    # USD
-    monthly_price: Decimal = Decimal("0")
-    annual_price: Decimal = Decimal("0")
+class Price(BaseModel):
+    amount: Decimal = Field(gt=0)
+    currency: str = "USD"
+    period: BillingPeriod
+    rental_mode: RentalMode | None = None
 
-    ipv4: str
-    ipv6: str
-    bandwidth_per_month: float
 
-    type: str = "vps"
-    architecture: str = "x86_64"
+class ComputeOffer(BaseModel):
+    id: str
+    name: str
+    provider: str
+    infrastructure_provider: str | None = None
 
-    features: list[str] = []
+    vcpu: int
+    memory_mb: int
+    disk_gb: int
+
+    architecture: str | None = None
+    bandwidth_gb: float | None = None
+
+    prices: list[Price]
+    region_id: str | None = None
 
 
 class OperatingSystem(BaseModel):
-    slug: str
-    provider: Provider
-
-    provider_slug: str | int = ""
-    name: str = ""
-    minimum_disk: int = 0
-
-
-# ============================================================
-# Token and invoice models
-# ============================================================
-
-class TokenCreateRequest(BaseModel):
-    currency: Currency = Currency.BTC
-    dollars: int
-    code: str | None = None
-
-class TokenTopUpRequest(BaseModel):
-    currency: Currency = Currency.BTC
-    dollars: int = Field(ge=5)
-
-
-class Invoice(BaseModel):
     id: str
-    payment_uri: str
-    cryptocurrency: Currency
-
-    # Hosting credit in USD cents, not satoshis
-    amount: int
-
-    fiat_per_coin: Decimal
-
-    created: int | None = None
-    expires: int | None = None
-
-    paid: int = 0
-    expired: bool
-
-    txid: str | None = None
-    affiliate_token: str | None = None
-
-    @property
-    def is_paid(self) -> bool:
-        return self.paid > 0
+    name: str
 
 
-class TokenInvoice(Invoice):
-    token: str
+class Region(BaseModel):
+    id: str
+    name: str
 
 
-class TokenBalance(BaseModel):
-    cents: int
-    usd: str
+class ServerRequest(BaseModel):
+    offer: ComputeOffer
+    operating_system_id: str
+    region_id: str | None = None
+    hostname: str
+    ssh_public_key: str
 
-# ============================================================
-# Server models
-# ============================================================
+    billing_period: BillingPeriod
+    rental_mode: RentalMode
+    duration: int | None = Field(default=None, gt=0)
 
-class ServerLaunchRequest(BaseModel):
-    provider: Provider
-    flavor: str
-    operating_system: str
-    region: str | None
-    ssh_key: str
+    @model_validator(mode="after")
+    def validate_duration(self):
+        if self.rental_mode == RentalMode.FIXED and self.duration is None:
+            raise ValueError("Fixed rentals require a duration.")
 
-    days: int = Field(ge=1, le=90)
-    
-    hostname: str = ""
-    autorenew: bool = False
-    billing_cycle: BillingCycle = BillingCycle.DAILY
+        if self.rental_mode == RentalMode.ONGOING and self.duration is not None:
+            raise ValueError("Ongoing rentals cannot have a fixed duration.")
 
-
-class ServerLaunchResponse(BaseModel):
-    machine_id: str
+        return self
 
 
-class Server(BaseModel):
-    machine_id: str | None = None
+class ComputeServer(BaseModel):
+    id: str
+    provider: str
+    infrastructure_provider: str | None = None
 
-    provider: Provider = Provider.DUMMY
-    flavor_slug: str = ""
-    operating_system: str = ""
+    hostname: str | None = None
+    status: ServerStatus
 
-    hostname: str = ""
-    region: str = ""
+    offer_id: str | None = None
+    operating_system_id: str | None = None
+    region_id: str | None = None
 
-    ipv4: str = ""
-    ipv6: str = ""
+    ipv4: str | None = None
+    ipv6: str | None = None
 
-    running: bool = True
-    autorenew: bool = False
-
-    billing_cycle: BillingCycle = BillingCycle.DAILY
+    ssh_host: str | None = None
+    ssh_port: int = 22
+    ssh_username: str | None = None
 
     created_at: int | None = None
-    expiration: int
+    expires_at: int | None = None
 
-    deleted_at: int = 0
-    suspended_at: str | None = None
-
-
-class ServerList(BaseModel):
-    servers: list[Server]
+    autorenew: bool | None = None

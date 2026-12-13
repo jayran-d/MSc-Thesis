@@ -1,112 +1,148 @@
 from bitcoinlib.wallets import Wallet, wallet_create_or_open, WalletTransaction
-from debugging.wallet_debug import print_utxo_stats
+from bitcoinlib.transactions import Output
+
+from .mempool import MempoolClient
+from .models import BitcoinPayment
 
 
 class WalletService:
 
     def __init__(self, wallet_name: str, network: str, allow_mainnet: bool = False, keys: str = ""):
+        if network not in ("bitcoin", "testnet4"):
+            raise ValueError("Unsupported wallet network.")
+
         self.wallet_name = wallet_name
         self.network = network
         self.allow_mainnet = allow_mainnet
 
-        self.wallet: Wallet = wallet_create_or_open(wallet_name, keys=keys, network=network, witness_type="segwit")
+        # Mainnet wallets must be created deliberately with backed-up keys.
+        if network == "bitcoin" and not keys:
+            self.wallet = Wallet(wallet_name)
+        else:
+            self.wallet = wallet_create_or_open(wallet_name, keys=keys, network=network, witness_type="segwit")
 
         if self.wallet.network.name != self.network:
             raise RuntimeError("Wallet network mismatch.")
 
-    def get_receiving_address(self):
+    def get_receiving_address(self) -> str:
         return self.wallet.get_key().address
 
-    def synchronize(self):
-        self.wallet.scan()
-        self.wallet.utxos_update()
+    def synchronize(self) -> None:
+        if self.network == "bitcoin":
+            self._synchronize_mainnet()
+        else:
+            self.wallet.scan()
+            self.wallet.utxos_update()
 
-        print(f"\nWallet balance: {self.wallet.balance(as_string=True)}")
-
-    def get_utxos(self):
-
-        utxos = self.wallet.utxos()
-
-        print_utxo_stats(utxos)
-
-        return utxos
+    def get_utxos(self, min_confirms: int = 0) -> list[dict]:
+        return self.wallet.utxos(min_confirms=min_confirms)
 
     def get_balance(self, refresh: bool = False) -> int:
-
         if refresh:
             self.synchronize()
 
-        return self.wallet.balance()
+        return sum(utxo["value"] for utxo in self.get_utxos())
 
-    def prepare_payment(self, recipient_address: str, amount_sats: int):
-
-        if amount_sats <= 0:
-            raise ValueError("Payment amount must be positive.")
+    def prepare_payment(self, recipient_address: str, amount_sats: int) -> WalletTransaction:
+        if type(amount_sats) is not int or amount_sats <= 0:
+            raise ValueError("Payment amount must be a positive integer.")
 
         self.synchronize()
 
-        transaction = self.wallet.transaction_create(output_arr=[(recipient_address, amount_sats)], network=self.network, min_confirms=1)
+        return self.wallet.transaction_create(
+            output_arr=[(recipient_address, amount_sats)],
+            network=self.network,
+            min_confirms=1
+        )
 
-        return transaction
+    def validate_payment(self, transaction: WalletTransaction, payment: BitcoinPayment, max_fee_sats: int = 1000, max_total_sats: int | None = None) -> None:
+        if transaction.hdwallet is not self.wallet or transaction.network.name != self.network:
+            raise ValueError("Transaction wallet or network mismatch.")
 
-    def execute_payment(self, transaction: WalletTransaction, *, approved: bool = False, max_fee_sats: int = 1000, max_total_sats: int | None = None):
+        wallet_addresses = set(self.wallet.addresslist())
 
-        # Verify that the payment has been explicitly approved
-        if approved is not True:
-            raise PermissionError("Payment has not been approved.")
+        recipient_amount = sum(o.value for o in transaction.outputs if o.address == payment.address)
 
-        # Verify wallet ownership
-        if transaction.hdwallet is not self.wallet:
-            raise RuntimeError("Transaction does not belong to this wallet.")
+        if recipient_amount != payment.amount_sats:
+            raise ValueError("Transaction payment amount mismatch.")
 
-        # Verify network
-        if transaction.network.name != self.network:
-            raise RuntimeError("Transaction network mismatch.")
+        for output in transaction.outputs:
+            if output.address != payment.address and output.address not in wallet_addresses:
+                raise ValueError("Unexpected transaction output.")
 
-        if self.network not in ("bitcoin", "testnet4"):
-            raise RuntimeError("Unsupported payment network.")
+            expected = Output(output.value, address=output.address, network=self.network)
 
-        # Mainnet protection
-        if self.network == "bitcoin" and not self.allow_mainnet:
-            raise PermissionError("Mainnet payments are disabled.")
+            if output.value <= 0 or output.lock_script != expected.lock_script:
+                raise ValueError("Invalid transaction output.")
 
-        # Prevent broadcasting the same transaction object again
-        if transaction.pushed:
-            raise RuntimeError("Transaction has already been broadcast.")
+        # Verify that inputs are still confirmed and available.
+        available = {(u["txid"], u["output_n"]): u["value"] for u in self.get_utxos(min_confirms=1)}
 
-        # Calculate transaction fee
-        total_inputs = sum(i.value for i in transaction.inputs)
-        total_outputs = sum(o.value for o in transaction.outputs)
+        for tx_input in transaction.inputs:
+            if available.pop((tx_input.prev_txid.hex(), tx_input.output_n_int), None) != tx_input.value:
+                raise ValueError("Transaction input is unavailable or invalid.")
 
-        fee = total_inputs - total_outputs
+        fee = sum(i.value for i in transaction.inputs) - sum(o.value for o in transaction.outputs)
 
         if not 0 <= fee <= max_fee_sats:
-            raise RuntimeError("Transaction fee exceeds permitted limits.")
+            raise ValueError("Transaction fee exceeds permitted limits.")
 
-        # Check mainnet spending limit
         if self.network == "bitcoin":
+            if not self.allow_mainnet:
+                raise PermissionError("Mainnet payments are disabled.")
 
             if max_total_sats is None or max_total_sats <= 0:
                 raise PermissionError("A positive mainnet spending limit is required.")
 
-            wallet_addresses = set(self.wallet.addresslist())
-
-            payment_amount = sum(o.value for o in transaction.outputs if o.address not in wallet_addresses)
-
-            if payment_amount + fee > max_total_sats:
+            if payment.amount_sats + fee > max_total_sats:
                 raise PermissionError("Transaction exceeds permitted spending limit.")
 
-        # Sign the transaction
+    def execute_payment(self, transaction: WalletTransaction, *, payment: BitcoinPayment, approved: bool = False, max_fee_sats: int = 1000, max_total_sats: int | None = None) -> str:
+        if not approved:
+            raise PermissionError("Payment has not been approved.")
+
+        if transaction.pushed or getattr(transaction, "_broadcast_attempted", False):
+            raise RuntimeError("Broadcast already attempted. Check transaction status.")
+
+        self.synchronize()
+        self.validate_payment(transaction, payment, max_fee_sats, max_total_sats)
+
         transaction.sign()
 
-        # Verify the transaction signatures
         if not transaction.verify():
             raise RuntimeError("Transaction verification failed.")
 
-        # Broadcast the transaction
-        transaction.send(broadcast=True)
+        transaction._broadcast_attempted = True
+
+        try:
+            transaction.send(broadcast=True)
+        except Exception as exc:
+            raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.") from exc
 
         if not transaction.pushed:
             raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.")
 
         return transaction.txid
+
+    def _synchronize_mainnet(self) -> None:
+        client = MempoolClient()
+
+        # Explicit account ID ensures old UTXOs are reconciled.
+        account_id = self.wallet.default_account_id
+        addresses = self.wallet.addresslist(account_id=account_id)
+        utxos = client.get_utxos(addresses)
+
+        self.wallet.utxos_update(
+            utxos=utxos,
+            account_id=account_id,
+            networks=self.network,
+            rescan_all=True
+        )
+
+        fields = ("txid", "output_n", "value", "address", "confirmations")
+
+        expected = sorted(tuple(u[field] for field in fields) for u in utxos)
+        actual = sorted(tuple(u[field] for field in fields) for u in self.get_utxos())
+
+        if actual != expected:
+            raise RuntimeError("Local wallet UTXOs do not match Mempool.space.")
