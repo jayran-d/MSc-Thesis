@@ -1,31 +1,12 @@
-from nocthost import NoctHost
-
 import secrets
 
 from decimal import Decimal
+from nocthost import NoctHost
 
 from compute.provider import ComputeProvider
-from compute.models import (
-    ComputeOffer,
-    Price,
-    BillingPeriod,
-    OperatingSystem,
-    Region,
-    ServerRequest,
-    ComputeServer,
-    ServerStatus,
-    RentalMode
-)
+from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode
 
-from .models import (
-    Plan,
-    PricingResponse,
-    Server,
-    ServerStatus as NoctHostServerStatus,
-    ServerLaunchRequest,
-    BillingCycle,
-    Quote
-)
+from .models import Plan, PricingResponse, Server, ServerStatus as NoctHostServerStatus, ServerLaunchRequest, BillingCycle, Quote
 
 
 class NoctHostProvider(ComputeProvider):
@@ -43,112 +24,87 @@ class NoctHostProvider(ComputeProvider):
         pricing = PricingResponse.model_validate(data)
 
         if pricing.currency != "USD":
-            raise ValueError(f"Unsupported currency: {pricing.currency}")
+            raise ValueError("Unsupported currency.")
 
         return [
             self._to_compute_offer(plan)
             for plan in pricing.offers
             if plan.kind == "vps" and plan.your_hourly_price > 0
+            and plan.public_ipv4 is not False
         ]
 
     def get_operating_systems(self, offer: ComputeOffer) -> list[OperatingSystem]:
-    # Both Ubuntu LTS versions are supported across providers.
         return [
             OperatingSystem(id="2284", name="Ubuntu 24.04 LTS"),
             OperatingSystem(id="1743", name="Ubuntu 22.04 LTS")
         ]
 
     def get_regions(self, offer: ComputeOffer) -> list[Region]:
-        # Each NoctHost pricing offer already belongs to a specific region.
         if offer.region_id is None:
-            raise ValueError("NoctHost offer has no region.")
+            raise ValueError("Offer has no region.")
 
         return [Region(id=offer.region_id, name=offer.region_id)]
 
-    def provision_server(self, request: ServerRequest) -> ComputeServer:
-        if request.rental_mode != RentalMode.ONGOING:
-            raise ValueError("NoctHost only supports ongoing rentals in this implementation.")
-
-        if request.billing_period != BillingPeriod.HOURLY:
-            raise ValueError("Only hourly NoctHost provisioning is supported for now.")
-
-        if request.duration is not None:
-            raise ValueError("NoctHost does not enforce a fixed rental duration.")
-
+    def get_quote(self, request: ServerRequest) -> Quote:
         if request.offer.provider != self.name:
             raise ValueError("Offer does not belong to NoctHost.")
 
+        if request.rental_mode != RentalMode.ONGOING or request.billing_period != BillingPeriod.HOURLY:
+            raise ValueError("Only ongoing hourly rentals are supported.")
+
         if not request.offer.infrastructure_provider:
-            raise ValueError("Infrastructure provider is required.")
+            raise ValueError("Missing infrastructure provider.")
 
         if not request.region_id or request.region_id != request.offer.region_id:
-            raise ValueError("Invalid region for the selected offer.")
+            raise ValueError("Invalid region.")
 
-        price = next(
-            (
-                price for price in request.offer.prices
-                if price.period == request.billing_period
-                and price.rental_mode == request.rental_mode
-            ),
-            None
+        data = self.client.servers.quote(
+            plan_id=request.offer.id,
+            region_id=request.region_id,
+            provider_id=request.offer.infrastructure_provider,
+            os_id=int(request.operating_system_id),
+            billing_cycle=BillingCycle.HOURLY.value,
+            auto_backup=False,
+            public_ipv4=True
         )
 
-        if price is None or price.currency != "USD":
-            raise ValueError("Invalid price for the selected rental.")
+        return Quote.model_validate(data)
 
-        if not self.max_hourly_usd.is_finite() or self.max_hourly_usd <= 0:
-            raise ValueError("Invalid hourly spending limit.")
+    def provision_server(self, request: ServerRequest) -> ComputeServer:
+        quote = self.get_quote(request)
 
-        # Omit osId when using NoctHost's default operating system.
-        os_id = None if request.operating_system_id == "default" else int(request.operating_system_id)
+        if quote.refusal or not quote.covers:
+            raise RuntimeError(quote.refusal or "Insufficient NoctHost balance.")
 
-        # Root password is required even when SSH password login is disabled.
+        if not quote.public_ipv4:
+            raise ValueError("Servers without public IPv4 are not supported.")
+
+        if not 0 < quote.hourly_price <= self.max_hourly_usd:
+            raise ValueError("Hourly price exceeds the permitted limit.")
+
+        price = next(p for p in request.offer.prices if p.period == BillingPeriod.HOURLY and p.rental_mode == RentalMode.ONGOING)
+
+        if quote.hourly_price > price.amount:
+            raise ValueError("Hourly price increased. Select the offer again.")
+
+        if quote.first_charge_usd != 0 or quote.backup_hourly_price != 0:
+            raise ValueError("Unexpected additional provisioning charges.")
+
+        # Required even when SSH password login is disabled.
         password = secrets.token_urlsafe(24) + "Aa1!"
-        
-        print("This is the provisioned server password: ", password)
 
         launch_request = ServerLaunchRequest(
             label=request.hostname,
             plan_id=request.offer.id,
             region_id=request.region_id,
             provider_id=request.offer.infrastructure_provider,
-            os_id=os_id,
+            os_id=int(request.operating_system_id),
             password=password,
             ssh_key=request.ssh_public_key,
             ssh_password_login=False,
             billing_cycle=BillingCycle.HOURLY,
             auto_backup=False
         )
-
-        # Request a quote before creating any resources.
-        data = self.client.servers.quote(
-            plan_id=launch_request.plan_id,
-            region_id=launch_request.region_id,
-            provider_id=launch_request.provider_id,
-            os_id=launch_request.os_id,
-            billing_cycle=launch_request.billing_cycle.value,
-            auto_backup=launch_request.auto_backup
-        )
-
-        quote = Quote.model_validate(data)
-
-        if quote.refusal is not None:
-            raise RuntimeError(f"NoctHost refused the request: {quote.refusal}")
-
-        if not quote.covers:
-            raise RuntimeError("Insufficient NoctHost balance.")
-
-        if not quote.hourly_price.is_finite() or quote.hourly_price <= 0:
-            raise RuntimeError("Invalid hourly price returned by NoctHost.")
-
-        if quote.hourly_price > price.amount:
-            raise RuntimeError("Hourly price increased since offer selection.")
-
-        if quote.hourly_price > self.max_hourly_usd:
-            raise RuntimeError("Hourly price exceeds the permitted limit.")
-
-        if quote.first_charge_usd != 0 or quote.backup_hourly_price != 0:
-            raise RuntimeError("Unexpected additional provisioning charges.")
 
         data = self.client.servers.create(
             label=launch_request.label,
@@ -160,25 +116,20 @@ class NoctHostProvider(ComputeProvider):
             ssh_key=launch_request.ssh_key,
             ssh_password_login=launch_request.ssh_password_login,
             billing_cycle=launch_request.billing_cycle.value,
-            auto_backup=launch_request.auto_backup
+            auto_backup=launch_request.auto_backup,
+            public_ipv4=True,
         )
 
-        server = Server.model_validate(data)
-
-        return self._to_compute_server(server)
+        return self._to_compute_server(Server.model_validate(data))
 
     def get_servers(self) -> list[ComputeServer]:
-        servers = [
-            Server.model_validate(data)
+        return [
+            self._to_compute_server(Server.model_validate(data))
             for data in self.client.servers.list()
         ]
 
-        return [self._to_compute_server(server) for server in servers]
-
     def get_server(self, server_id: str) -> ComputeServer:
-        server = Server.model_validate(self.client.servers.get(server_id))
-
-        return self._to_compute_server(server)
+        return self._to_compute_server(Server.model_validate(self.client.servers.get(server_id)))
 
     def terminate_server(self, server_id: str) -> None:
         response = self.client.servers.destroy(server_id)
@@ -187,16 +138,10 @@ class NoctHostProvider(ComputeProvider):
             raise RuntimeError("Server termination was not acknowledged.")
 
     def _to_compute_offer(self, plan: Plan) -> ComputeOffer:
-        # NoctHost prices are already in USD.
         prices = [
-            Price(
-                amount=plan.your_hourly_price,
-                period=BillingPeriod.HOURLY,
-                rental_mode=RentalMode.ONGOING
-            )
+            Price(amount=plan.your_hourly_price, period=BillingPeriod.HOURLY, rental_mode=RentalMode.ONGOING)
         ]
 
-        # Monthly provisioning is not supported by our adapter yet.
         if plan.your_monthly_price > 0:
             prices.append(Price(amount=plan.your_monthly_price, period=BillingPeriod.MONTHLY))
 
@@ -211,7 +156,7 @@ class NoctHostProvider(ComputeProvider):
             bandwidth_gb=float(plan.traffic_gb) if plan.traffic_gb is not None else None,
             prices=prices,
             region_id=plan.region_id
-    )
+        )
 
     def _to_compute_server(self, server: Server) -> ComputeServer:
         statuses = {
@@ -225,45 +170,20 @@ class NoctHostProvider(ComputeProvider):
             NoctHostServerStatus.ERROR: ServerStatus.FAILED
         }
 
-        status = statuses.get(server.status, ServerStatus.UNKNOWN)
-
-        ssh_host = None
-        ssh_port = 22
-        ssh_username = None
-
-        if server.access_type == "ssh":
-            ssh_username = "root"
-
-            # Older NAT-based servers use a shared IPv4 and assigned SSH port.
-            if server.nat is not None:
-                ssh_host = server.nat.ipv4
-                ssh_port = server.nat.ssh_port
-            else:
-                ssh_host = server.ipv4 or server.ipv6 or None
+        ssh_available = server.access_type == "ssh" and server.nat is None
 
         return ComputeServer(
             id=server.id,
             provider=self.name,
             infrastructure_provider=server.provider,
             hostname=server.label,
-            status=status,
+            status=statuses.get(server.status, ServerStatus.UNKNOWN),
             offer_id=server.plan,
-
-            # The API returns an OS name rather than its catalogue ID.
-            operating_system_id=None,
-
             region_id=server.region,
             ipv4=server.ipv4 or None,
             ipv6=server.ipv6 or None,
-            ssh_host=ssh_host,
-            ssh_port=ssh_port,
-            ssh_username=ssh_username,
-
-            # Convert ISO 8601 datetime to Unix seconds.
+            ssh_host=(server.ipv4 or server.ipv6 or None) if ssh_available else None,
+            ssh_username="root" if ssh_available else None,
             created_at=int(server.created_at.timestamp()),
-
-            # paidUntil is not a guaranteed server expiration.
-            expires_at=None,
-
             autorenew=server.autorenew
         )

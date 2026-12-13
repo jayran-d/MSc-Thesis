@@ -23,14 +23,15 @@ from compute.providers.nocthost.models import (
     Server,
     Deposit,
     DepositRequest,
-    DepositStatus
+    Quote,
+    BillingCycle
 )
 
+from compute.providers.nocthost.payments import fetch_deposit, fetch_deposits, deposit_to_bitcoin_payment, payment_expiration, verify_deposit
+
 from decimal import Decimal
-from datetime import datetime, timezone
 
 from wallet.service import WalletService
-from wallet.models import BitcoinPayment
 from debugging.wallet_debug import print_transaction
 
 def print_response(data) -> None:
@@ -40,9 +41,7 @@ def print_response(data) -> None:
         print(json.dumps(data, indent=4))
 
 
-# --------------------------------------------------
 # Onboarding and authentication
-# --------------------------------------------------
 
 def register(client: NoctHost) -> NoctHost:
     email = input("Email: ").strip()
@@ -147,9 +146,7 @@ def get_account(client: NoctHost) -> None:
     print_response(user)
 
 
-# --------------------------------------------------
 # Billing and payments
-# --------------------------------------------------
 
 def get_billing(client: NoctHost) -> None:
     billing = Billing.model_validate(client.billing.get())
@@ -165,12 +162,6 @@ def get_currencies(client: NoctHost) -> None:
     print_response(currencies)
 
 
-def fetch_deposit(client: NoctHost, deposit_id: str) -> Deposit:
-    data = client.request("GET", f"/billing/deposits/{deposit_id}")
-
-    return DepositResponse.model_validate(data).deposit
-
-
 def get_deposit(client: NoctHost) -> None:
     deposit_id = input("Deposit ID: ").strip()
 
@@ -180,13 +171,10 @@ def get_deposit(client: NoctHost) -> None:
 
 
 def list_deposits(client: NoctHost) -> None:
-    data = client.request("GET", "/billing/deposits")
-
-    deposits = [Deposit.model_validate(item) for item in data["deposits"]]
+    deposits = fetch_deposits(client)
 
     if not deposits:
         print("No deposits found.")
-        return
 
     for deposit in deposits:
         print_response(deposit)
@@ -205,7 +193,10 @@ def create_deposit(client: NoctHost) -> Deposit | None:
 
     print(f"\nMinimum Bitcoin deposit: ${minimum}")
 
-    amount_usd = Decimal("5")
+    amount_usd = Decimal(input("Deposit amount in whole USD [5]: ").strip() or "5")
+
+    if not amount_usd.is_finite() or amount_usd != amount_usd.to_integral_value():
+        raise ValueError("Enter a whole USD amount.")
 
     if amount_usd < minimum:
         raise ValueError(f"Minimum Bitcoin deposit is ${minimum}.")
@@ -244,232 +235,71 @@ def create_deposit(client: NoctHost) -> Deposit | None:
     body = request.model_dump(by_alias=True, exclude_none=True, mode="json")
     body["amountUsd"] = int(amount_usd)
 
-    print("\n=== Raw API Request ===")
-    print_response(body)
-
     data = client.request("POST", "/billing/deposit", body=body)
-
-    print("\n=== Raw API Response ===")
-    print_response(data)
 
     deposit = DepositResponse.model_validate(data).deposit
 
-    validate_deposit(deposit)
-    payment = deposit_to_bitcoin_payment(deposit)
-
-    print("\n=== Bitcoin Payment Instructions ===")
-    print_response(payment)
-
     print("\n=== Deposit Created ===")
     print_response(deposit)
-
     print("\nNo Bitcoin has been sent.")
+
+    payment = deposit_to_bitcoin_payment(deposit)
+    print("\n=== Bitcoin Payment Instructions ===")
+    print_response(payment)
 
     return deposit
 
 
-def deposit_to_bitcoin_payment(deposit: Deposit) -> BitcoinPayment:
-    if deposit.exchange is not None:
-        exchange = deposit.exchange
-
-        if exchange.coin.lower() != "btc" or exchange.network.lower() != "bitcoin":
-            raise ValueError("Exchange does not accept native Bitcoin.")
-
-        if exchange.network_foreign or exchange.memo:
-            raise ValueError("Unsupported exchange payment requirements.")
-
-        address = exchange.address
-        amount_btc = exchange.amount_from
-
-    else:
-        if not deposit.coin or deposit.coin.lower() != "btc":
-            raise ValueError("Deposit is not a Bitcoin deposit.")
-
-        address = deposit.address
-        amount_btc = deposit.amount_crypto
-
-    if not address:
-        raise ValueError("Missing Bitcoin address.")
-
-    if amount_btc is None or not amount_btc.is_finite() or amount_btc <= 0:
-        raise ValueError("Invalid Bitcoin amount.")
-
-    amount_sats = amount_btc * 100_000_000
-
-    if amount_sats != amount_sats.to_integral_value():
-        raise ValueError("Invalid fractional satoshi amount.")
-
-    return BitcoinPayment(address=address, amount_sats=int(amount_sats))
-
-
-def payment_expiration(deposit: Deposit) -> datetime:
-    if deposit.expires_at is None or deposit.expires_at.tzinfo is None:
-        raise ValueError("Deposit has no valid expiration time.")
-
-    if deposit.exchange is None:
-        return deposit.expires_at
-
-    if deposit.exchange.expires_at.tzinfo is None:
-        raise ValueError("Exchange has no valid expiration time.")
-
-    # The exchange quote may expire before the deposit.
-    return min(deposit.expires_at, deposit.exchange.expires_at)
-
-
-def validate_deposit(deposit: Deposit) -> None:
-    if deposit.status != DepositStatus.PENDING:
-        raise ValueError(f"Deposit is not pending: {deposit.status.value}")
-
-    if deposit.exchange is not None and deposit.exchange.status.lower() != "waiting":
-        raise ValueError(f"Exchange is not waiting for payment: {deposit.exchange.status}")
-
-    remaining = (payment_expiration(deposit) - datetime.now(timezone.utc)).total_seconds()
-
-    if remaining < 600:
-        raise ValueError("Payment instructions expire too soon.")
-
-
-def verify_deposit(client: NoctHost, original: Deposit) -> None:
-    validate_deposit(original)
-
-    current = fetch_deposit(client, original.id)
-    validate_deposit(current)
-
-    if current.id != original.id:
-        raise RuntimeError("Deposit ID changed.")
-
-    if current.price_usd != original.price_usd:
-        raise RuntimeError("Deposit price changed.")
-
-    if current.expires_at != original.expires_at:
-        raise RuntimeError("Deposit expiration changed.")
-
-    if (current.exchange is None) != (original.exchange is None):
-        raise RuntimeError("Deposit payment route changed or is missing.")
-
-    if deposit_to_bitcoin_payment(current) != deposit_to_bitcoin_payment(original):
-        raise RuntimeError("Bitcoin payment instructions changed.")
-
-    if original.exchange is not None:
-        if current.exchange.trade_id != original.exchange.trade_id:
-            raise RuntimeError("Exchange trade ID changed.")
-
-        if current.exchange.expires_at != original.exchange.expires_at:
-            raise RuntimeError("Exchange expiration changed.")
-
-
-def pay_deposit(client: NoctHost, deposits: dict[str, Deposit], attempted_deposits: set[str]) -> None:
-    allow_mainnet = os.getenv("ALLOW_MAINNET_PAYMENTS", "false").strip().lower() == "true"
-
-    if not allow_mainnet:
+def pay_deposit(client: NoctHost, attempted_deposits: set[str]) -> None:
+    if os.getenv("WALLET_ALLOW_MAINNET_PAYMENTS", "false").strip().lower() != "true":
         raise PermissionError("Mainnet payments are disabled.")
 
     deposit_id = input("Deposit ID: ").strip()
 
-    if deposit_id in attempted_deposits:
-        raise RuntimeError("Payment already attempted. Check the transaction and deposit status.")
+    if not deposit_id or deposit_id in attempted_deposits:
+        raise ValueError("Missing deposit ID or payment already attempted.")
 
-    # Retrieve an existing deposit if it is not stored locally.
-    if deposit_id not in deposits:
-        deposits[deposit_id] = fetch_deposit(client, deposit_id)
+    deposit = fetch_deposit(client, deposit_id)
 
-    deposit = deposits[deposit_id]
-
-    verify_deposit(client, deposit)
+    if deposit.id != deposit_id:
+        raise ValueError("Deposit ID mismatch.")
 
     payment = deposit_to_bitcoin_payment(deposit)
 
-    max_fee_sats = int(os.getenv("MAX_MAINNET_FEE_SATS", "1000"))
-    max_total_sats = int(os.getenv("MAX_MAINNET_TOTAL_SATS", "0"))
+    wallet_name = os.getenv("MAINNET_WALLET_NAME", "thesis-mainnet-wallet")
+    max_fee = int(os.getenv("WALLET_MAX_FEE_SATS", "1000"))
+    max_total = int(os.getenv("WALLET_MAX_TOTAL_SATS", "0"))
+    wallet = WalletService(wallet_name, "bitcoin", allow_mainnet=True)
 
-    if max_fee_sats <= 0 or max_total_sats <= 0:
-        raise ValueError("Invalid mainnet spending limits.")
+    tx = wallet.prepare_payment(payment.address, payment.amount_sats)
+    wallet.validate_payment(tx, payment, max_fee, max_total)
 
-    if payment.amount_sats >= max_total_sats:
-        raise PermissionError("Payment exceeds the spending limit before fees.")
-
-    wallet = WalletService(
-        wallet_name=os.getenv("MAINNET_WALLET_NAME", "thesis-mainnet-wallet"),
-        network="bitcoin",
-        allow_mainnet=True
-    )
-
-    print("\n=== Bitcoin Payment ===")
+    print("\n=== Deposit Details ===")
     print(f"Deposit ID: {deposit.id}")
-    print(f"Recipient:  {payment.address}")
-    print(f"Amount:     {payment.amount_sats:,} sats")
     print(f"Price USD:  {deposit.price_usd}")
     print(f"VAT rate:   {deposit.vat_rate}")
     print(f"VAT mode:   {deposit.vat_mode}")
     print(f"Expires at: {payment_expiration(deposit)}")
 
-    transaction = wallet.prepare_payment(payment.address, payment.amount_sats)
+    print_transaction(tx, payment.address)
+    print(f"Maximum fee:   {max_fee:,} sats")
+    print(f"Maximum total: {max_total:,} sats")
+    print("Do not pay previously attempted deposits, including from earlier sessions.")
 
-    input_total = sum(tx_input.value for tx_input in transaction.inputs)
-    output_total = sum(tx_output.value for tx_output in transaction.outputs)
-
-    fee_sats = input_total - output_total
-    total_sats = payment.amount_sats + fee_sats
-
-    # Verify the recipient and ensure all remaining outputs belong to us.
-    recipient_total = sum(output.value for output in transaction.outputs if output.address == payment.address)
-
-    if recipient_total != payment.amount_sats:
-        raise RuntimeError("Transaction payment amount does not match the deposit.")
-
-    wallet_addresses = set(wallet.wallet.addresslist())
-
-    for output in transaction.outputs:
-        if output.address != payment.address and output.address not in wallet_addresses:
-            raise RuntimeError("Transaction contains an unexpected output.")
-
-    if fee_sats < 0 or fee_sats > max_fee_sats:
-        raise PermissionError("Transaction fee exceeds the permitted limit.")
-
-    if total_sats > max_total_sats:
-        raise PermissionError("Transaction exceeds the total spending limit.")
-
-    print_transaction(transaction, payment.address)
-
-    print("\n=== Spending Summary ===")
-    print(f"Payment:       {payment.amount_sats:,} sats")
-    print(f"Fee:           {fee_sats:,} sats")
-    print(f"Total cost:    {total_sats:,} sats")
-    print(f"Maximum fee:   {max_fee_sats:,} sats")
-    print(f"Maximum total: {max_total_sats:,} sats")
-
-    print("\nWARNING: This is a real, irreversible Bitcoin mainnet payment.")
-
-    if input("Type 'PAY' to broadcast the transaction: ").strip() != "PAY":
-        print("Payment cancelled.")
+    if input("Type PAY to approve this real Bitcoin payment: ").strip() != "PAY":
         return
 
-    # Recheck the deposit after human approval.
     verify_deposit(client, deposit)
+    attempted_deposits.add(deposit_id)
 
-    # Prevent retries if broadcasting succeeds but the response is lost.
-    attempted_deposits.add(deposit.id)
+    txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
 
-    txid = wallet.execute_payment(
-        transaction,
-        payment=payment,
-        approved=True,
-        max_fee_sats=max_fee_sats,
-        max_total_sats=max_total_sats
-    )
-
-    print("\n=== Payment Broadcast ===")
     print(f"Transaction ID: {txid}")
-    print(f"Deposit ID:     {deposit.id}")
-    print(f"Explorer:       https://mempool.space/tx/{txid}")
-
-    print("\nPayment broadcast does not mean the deposit has been credited.")
-    print("Use Get Deposit to check its status.")
+    print(f"Explorer: https://mempool.space/tx/{txid}")
+    print("Check deposit status before making another payment.")
 
 
-# --------------------------------------------------
 # Compute discovery
-# --------------------------------------------------
 
 def get_providers(client: NoctHost) -> None:
     data = client.servers.providers()
@@ -512,6 +342,20 @@ def get_pricing(client: NoctHost) -> None:
         )
 
 
+def get_provisioning_quote(client: NoctHost) -> None:
+    provider_id = input("Infrastructure provider ID: ").strip()
+    plan_id = input("Plan ID: ").strip()
+    region_id = input("Region ID: ").strip()
+    os_id = int(input("OS ID [2284 - Ubuntu 24.04]: ").strip() or "2284")
+
+    if not provider_id or not plan_id or not region_id:
+        raise ValueError("Provider, plan and region are required.")
+
+    data = client.servers.quote(plan_id=plan_id, region_id=region_id, provider_id=provider_id, os_id=os_id, billing_cycle=BillingCycle.HOURLY.value, auto_backup=False, public_ipv4=True)
+    print_response(Quote.model_validate(data))
+    print("Quote only. No server has been created.")
+
+
 def get_public_catalogue(client: NoctHost) -> None:
     # Public catalogue does not require authentication.
     # Its full response structure is not formally defined in the OpenAPI schema.
@@ -520,9 +364,7 @@ def get_public_catalogue(client: NoctHost) -> None:
     print_response(data)
 
 
-# --------------------------------------------------
 # Server management
-# --------------------------------------------------
 
 def list_servers(client: NoctHost) -> None:
     data = client.servers.list()
@@ -546,9 +388,7 @@ def get_server(client: NoctHost) -> None:
     print_response(server)
 
 
-# --------------------------------------------------
 # CLI
-# --------------------------------------------------
 
 def print_menu() -> None:
     print("\n========== NoctHost CLI ==========")
@@ -569,6 +409,7 @@ def print_menu() -> None:
     print("9. List infrastructure providers")
     print("10. Get pricing")
     print("11. Get public compute catalogue")
+    print("17. Get provisioning quote")
 
     print("\n--- Server Management ---")
     print("12. List servers")
@@ -586,7 +427,6 @@ def print_menu() -> None:
 def main():
     client = NoctHost(api_key=os.getenv("NOCTHOST_API_KEY"))
 
-    deposits: dict[str, Deposit] = {}
     attempted_deposits: set[str] = set()
 
     while True:
@@ -636,16 +476,16 @@ def main():
                     get_server(client)
 
                 case "14":
-                    deposit = create_deposit(client)
-
-                    if deposit is not None:
-                        deposits[deposit.id] = deposit
+                    create_deposit(client)
 
                 case "15":
-                    pay_deposit(client, deposits, attempted_deposits)
+                    pay_deposit(client, attempted_deposits)
 
                 case "16":
                     list_deposits(client)
+
+                case "17":
+                    get_provisioning_quote(client)
 
                 case "0":
                     break

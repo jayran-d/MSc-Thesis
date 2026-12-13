@@ -100,27 +100,11 @@ class APIKeyResponse(NoctHostModel):
 # Billing and payments
 # --------------------------------------------------
 
-class PartnerTerms(NoctHostModel):
-    discount_pct: Decimal = Field(alias="discountPct")
-    min_usd: Decimal = Field(alias="minUsd")
-    credit_limit_usd: Decimal = Field(alias="creditLimitUsd")
-
-
 class Billing(NoctHostModel):
-    # Balance and hourly spend are USD decimal strings.
     balance: Decimal
     hourly_spend: Decimal = Field(alias="hourlySpend")
-
-    partner: PartnerTerms | None
-
     spendable_usd: Decimal = Field(alias="spendableUsd")
-    credit_limit_usd: Decimal = Field(alias="creditLimitUsd")
-    credit_used_usd: Decimal = Field(alias="creditUsedUsd")
-
-    # Includes servers, backups, volumes and load balancers.
     hourly_burn_usd: Decimal = Field(alias="hourlyBurnUsd")
-
-    # Null when there are no running costs.
     runway_hours: Decimal | None = Field(alias="runwayHours")
 
 
@@ -132,14 +116,8 @@ class Currency(NoctHostModel):
 
 class CurrenciesResponse(NoctHostModel):
     currencies: list[Currency]
-
-    # Minimum deposit can differ by cryptocurrency.
     min_usd: Decimal = Field(alias="minUsd")
     coin_min_usd: dict[str, Decimal] = Field(alias="coinMinUsd")
-
-    card_enabled: bool = Field(alias="cardEnabled")
-    card_min_usd: Decimal | None = Field(default=None, alias="cardMinUsd")
-
     sanctions_attested_at: datetime | None = Field(default=None, alias="sanctionsAttestedAt")
 
 
@@ -296,13 +274,6 @@ class Quote(NoctHostModel):
 # Server management
 # --------------------------------------------------
 
-class NAT(NoctHostModel):
-    ipv4: str
-    ssh_port: int = Field(alias="sshPort")
-    port_start: int = Field(alias="portStart")
-    port_count: int = Field(alias="portCount")
-
-
 class Server(NoctHostModel):
     id: str
     label: str
@@ -318,8 +289,7 @@ class Server(NoctHostModel):
     ipv4: str | None
     ipv6: str | None = None
 
-    # NAT-based servers may use a nonstandard SSH port.
-    nat: NAT | None = None
+    nat: dict | None = None
 
     hourly_price: Decimal = Field(alias="hourlyPrice")
     access_type: str = Field(alias="accessType")
