@@ -221,6 +221,7 @@ def pay_invoice(client: SporeStackClient) -> None:
     attempted_invoices.add(invoice_id)
     txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
     print(f"Transaction ID: {txid}")
+    print(f"Explorer: https://mempool.space/tx/{txid}")    
     print("Check invoice status and balance before making another payment.")
 
 

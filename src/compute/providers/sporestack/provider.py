@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode
+from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode, NetworkType
 
 from .client import SporeStackClient
 from .models import Provider, Flavor, Server, ServerLaunchRequest, BillingCycle
@@ -9,8 +9,9 @@ from .models import Provider, Flavor, Server, ServerLaunchRequest, BillingCycle
 
 class SporeStackProvider(ComputeProvider):
 
-    def __init__(self, client: SporeStackClient):
+    def __init__(self, client: SporeStackClient, max_fixed_usd: Decimal = Decimal("1.00")):
         self.client = client
+        self.max_fixed_usd = max_fixed_usd
 
     @property
     def name(self) -> str:
@@ -50,7 +51,7 @@ class SporeStackProvider(ComputeProvider):
 
         if request.rental_mode != RentalMode.FIXED or request.billing_period != BillingPeriod.DAILY or request.duration is None:
             raise ValueError("SporeStack currently supports fixed daily rentals only.")
-
+        
         provider = Provider(request.offer.infrastructure_provider)
 
         launch_request = ServerLaunchRequest(
@@ -71,6 +72,9 @@ class SporeStackProvider(ComputeProvider):
             raise ValueError("Offer has no supported daily price.")
 
         total_cost_cents = price.amount * 100 * request.duration
+        
+        if total_cost_cents > self.max_fixed_usd:
+            raise PermissionError("Order exceeds the fixed spending limit.")
 
         if self.client.get_balance().cents < total_cost_cents:
             raise ValueError("Insufficient SporeStack balance.")
@@ -153,5 +157,6 @@ class SporeStackProvider(ComputeProvider):
             ssh_host=server.ipv4 or server.ipv6 or None,
             created_at=server.created_at,
             expires_at=server.expiration,
-            autorenew=server.autorenew
+            autorenew=server.autorenew,
+            network_type=NetworkType.DEDICATED
         )

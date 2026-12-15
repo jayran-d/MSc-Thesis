@@ -1,0 +1,4 @@
+- Test EQVPS dedicated IPv4 provisioning and network mapping. Need 8 dollars in balance to do this.
+- Make it so that we don't close the requests session via the client but via the provider object in compute cli
+- check to automate the onboarding flow for some of these providers. this involved potentially getting an email agent? so giving agents their own email identity.
+- 

@@ -1,125 +1,105 @@
 # MSc Thesis
 
-Research prototype for economically autonomous software agents and machine-to-machine compute acquisition.
+This repository contains the prototype for my MSc thesis at TU Delft. The goal is to explore how autonomous agents can fund themselves and acquire the computing resources they need to keep running.
 
-The project currently focuses on programmatic compute acquisition across heterogeneous providers using Bitcoin-funded accounts.
+The current focus is on renting VPS servers from different providers using a common interface and funding provider accounts with Bitcoin. Eventually, this will be integrated into Superorganism so agents can use their own funds to buy compute.
 
-## Current functionality
+## Compute providers
 
-- Bitcoin mainnet and Testnet4 wallet management.
-- Blockchain synchronization using Mempool.space for mainnet.
-- Bitcoin transaction preparation, signing and broadcasting.
-- Provider-specific Bitcoin payment workflows.
-- Common compute provider interface.
-- Compute discovery, provisioning and termination.
-- Provider-specific integration testing tools.
+| Provider | Rental model |
+| --- | --- |
+| [SporeStack](https://sporestack.com) | Fixed daily rentals |
+| [NoctHost](https://nocthost.com) | Ongoing hourly rentals |
+| [EQVPS](https://eqvps.com) | Monthly prepaid rentals, with NAT or dedicated IP options |
 
-## Supported providers
-
-| Provider | Payment | Supported rental model |
-|---|---|---|
-| SporeStack | Bitcoin | Fixed daily rentals |
-| NoctHost | Bitcoin, including exchange-mediated deposits | Ongoing hourly rentals |
-
-Additional monthly and annual pricing may be displayed for informational purposes.
+Providers have their own APIs, payment flows and billing models. EQVPS has been tested with a NAT VPS; the dedicated IPv4 flow still needs testing. The common compute interface makes it possible to work with them without having to deal with all those differences in the rest of the application.
 
 ## Project structure
 
 ```text
 src/
-├── agent/                  # Agent prototype
-├── compute/
-│   ├── models.py           # Common compute models
-│   ├── provider.py         # Common provider interface
-│   └── providers/
-│       ├── sporestack/      # SporeStack integration
-│       └── nocthost/        # NoctHost integration
-├── wallet/                 # Bitcoin wallet and blockchain communication
-├── debugging/              # API and transaction display utilities
-├── scripts/                # Interactive CLI tools
-├── mocks/                  # Simulated provider implementations
-├── demos/                  # Experimental demonstrations
-└── config.py               # Environment configuration
-
-docs/
-└── api-specs/              # Provider API specifications
+├── agent/          # Initial agent implementation
+├── compute/        # Common compute models and provider interface
+│   └── providers/  # SporeStack, NoctHost and EQVPS integrations
+├── wallet/         # Bitcoin wallet and transaction handling
+├── scripts/        # Interactive CLIs
+├── debugging/      # Debugging and output helpers
+├── demos/          # Small experiments
+└── mocks/          # Mock implementations
 ```
 
-## Setup
+## Getting started
 
-Python 3.10 or later is required.
-
-Create and activate a virtual environment:
+Create a Python virtual environment and install the dependencies:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
 pip install -r requirements.txt
 ```
 
-Create the environment configuration:
+Create a `.env` file in the root of the project and configure the providers you want to use.
 
-```bash
-cp .env.example .env
+```env
+# Provider credentials
+SPORESTACK_TOKEN=
+NOCTHOST_API_KEY=
+EQVPS_API_TOKEN=
+
+# SSH
+SSH_PUBLIC_KEY_PATH=~/.ssh/thesis_compute.pub
+
+# Wallet
+MAINNET_WALLET_NAME=thesis-mainnet-wallet
+WALLET_ALLOW_MAINNET_PAYMENTS=false
+WALLET_MAX_FEE_SATS=1000
+WALLET_MAX_TOTAL_SATS=20000
+
+# Compute
+COMPUTE_ALLOW_PROVISIONING=false
+COMPUTE_MAX_FIXED_COST_USD=1.00
+COMPUTE_MAX_HOURLY_COST_USD=0.05
+COMPUTE_MAX_MONTHLY_COST_USD=3.00
 ```
 
-Configure provider credentials and the SSH public key path in `.env`.
-
-Generate an SSH key pair if needed:
+Use an existing SSH key or generate one if you don't have one yet:
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/thesis_compute -C "thesis-compute"
+ssh-keygen -t ed25519 -f ~/.ssh/thesis_compute
 ```
 
 ## Usage
 
-Run `make help` to display available commands.
-
 | Command | Description |
-|---|---|
-| `make compute` | Common compute management CLI |
-| `make sporestack` | Direct SporeStack integration testing |
-| `make nocthost` | Direct NoctHost integration testing |
-| `make mainnet-wallet` | Mainnet wallet setup and inspection |
-| `make testnet-payment` | Testnet4 payment demonstration |
-| `make agent` | Minimal agent demonstration |
+| --- | --- |
+| `make compute` | Discover, rent and manage servers across providers |
+| `make sporestack` | Work directly with SporeStack |
+| `make nocthost` | Work directly with NoctHost |
+| `make eqvps` | Work directly with EQVPS |
+| `make mainnet-wallet` | Set up or inspect the Bitcoin wallet |
 
-The common compute CLI is the primary interface for compute acquisition.
+### Compute CLI
 
-Provider-specific CLIs are intended for development, debugging, account management, funding and direct API integration testing.
+The common compute CLI is currently only responsible for compute-related operations. It provides a provider-independent way to browse offers, rent servers, list running servers, get server details and terminate them.
 
-## Wallet
+### Provider CLIs
 
-BitcoinLib is used for wallet management and transaction construction, signing and broadcasting.
+The individual provider CLIs are used to set up accounts, handle authentication, check balances and fund accounts using Bitcoin. They also allow us to test each provider directly, including its compute and payment functionality.
 
-Mainnet UTXO synchronization uses the Mempool.space API to avoid inconsistencies observed with BitcoinLib's blockchain service providers.
+For now, we set up and fund an account through its provider CLI, then use the common compute CLI to rent and manage servers. Account setup and payments are not yet part of the common interface.
 
-Testnet4 currently uses BitcoinLib's existing synchronization functionality.
+### Wallet and payments
 
-Payment amounts are represented internally as integer satoshis.
+The wallet uses BitcoinLib for wallet and transaction management, and Mempool.space to retrieve mainnet UTXOs.
 
-## Financial safeguards
+The general payment flow is:
 
-Mainnet payments and live compute provisioning are disabled by default.
+1. Create a top-up invoice or deposit with a provider.
+2. Retrieve its Bitcoin payment address and amount.
+3. Review and approve the transaction.
+4. Wait for the provider to confirm the payment and credit the account.
+5. Use the account balance to rent compute.
 
-The following configuration variables control experimental spending:
+Real payments and provisioning are disabled by default. Enable them in the `.env` file when needed. The spending limits help prevent accidental purchases and excessive fees, but ongoing rentals can continue to cost money until cancelled or terminated. If a payment is interrupted, check the transaction and provider status before trying again.
 
-| Variable | Description |
-|---|---|
-| `WALLET_ALLOW_MAINNET_PAYMENTS` | Enable mainnet Bitcoin payments |
-| `WALLET_MAX_FEE_SATS` | Maximum Bitcoin transaction fee |
-| `WALLET_MAX_TOTAL_SATS` | Maximum transaction expenditure, including fees |
-| `COMPUTE_ALLOW_PROVISIONING` | Enable real compute provisioning |
-| `COMPUTE_MAX_FIXED_COST_USD` | Maximum estimated fixed rental cost |
-| `COMPUTE_MAX_HOURLY_COST_USD` | Maximum permitted hourly rental rate |
-
-Real payments and provisioning through the CLIs require explicit human approval.
-
-An hourly spending limit does not cap the total accumulated cost of an ongoing rental. Provider prices may also change between cost estimation and provisioning.
-
-Payment attempt tracking is currently session-based. Previously attempted payments must be reconciled manually before retrying.
+See [TODO.md](TODO.md) for smaller tasks and things that still need to be looked at.
