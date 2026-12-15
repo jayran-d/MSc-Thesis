@@ -1,0 +1,3 @@
+- Test EQVPS dedicated IPv4 provisioning and network mapping. Need 8 dollars in balance to do this.
+- Add max amount to spend guardrail to sporestack
+- Make it so that we don't close the requests session via the client but via the provider object in compute cli

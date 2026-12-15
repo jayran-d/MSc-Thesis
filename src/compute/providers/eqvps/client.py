@@ -17,7 +17,13 @@ from compute.providers.eqvps.models import (
     OrderLimits,
     OrderRequest,
     CancellationRequest,
-)
+    Service,
+    CancellationResponse,
+    OrderResponse,
+    ServiceResponse,
+    ServicesResponse,
+    OrdersResponse
+    )
 
 BASE_URL = "https://api.eqvps.com/api/v1/eqvps"
 
@@ -88,7 +94,7 @@ class EQVPSClient:
         return self._request("POST", "/auth/email/verification/send")
 
     def confirm_email_verification(self, code: str) -> dict:
-        if len(code) != 6 or not code.isascii() or not code.isdigit():
+        if len(code) != 6:
             raise ValueError("Expected a six-digit verification code.")
 
         return self._request("POST", "/auth/email/verification/confirm", json={"code": code})
@@ -137,17 +143,31 @@ class EQVPSClient:
     
     # ---------
     
-    def create_order(self, request: OrderRequest) -> dict:
-        return self._request("POST", "/orders", json=request.model_dump(mode="json", exclude_none=True))
+    def create_order(self, request: OrderRequest) -> OrderResponse:
+        data = self._request("POST", "/orders", json=request.model_dump(mode="json", exclude_none=True))
 
-    def get_orders(self) -> dict:
-        return self._request("GET", "/orders/list")
+        return OrderResponse.model_validate(data)
 
-    def get_services(self) -> dict:
-        return self._request("GET", "/services")
 
-    def get_service(self, service_id: str) -> dict:
-        return self._request("GET", f"/services/{service_id}")
-    
-    def cancel_service(self, service_id: str, request: CancellationRequest) -> dict:
-        return self._request("POST", f"/services/{service_id}/cancel", json=request.model_dump(mode="json", exclude_none=True))
+    def get_orders(self) -> OrdersResponse:
+        data = self._request("GET", "/orders/list")
+
+        return OrdersResponse.model_validate(data)
+
+
+    def get_services(self) -> list[Service]:
+        data = self._request("GET", "/services")
+
+        return ServicesResponse.model_validate(data).data
+
+
+    def get_service(self, service_id: str) -> Service:
+        data = self._request("GET", f"/services/{service_id}")
+
+        return ServiceResponse.model_validate(data).data
+
+
+    def cancel_service(self, service_id: str, request: CancellationRequest) -> CancellationResponse:
+        data = self._request("POST", f"/services/{service_id}/cancel", json=request.model_dump(mode="json", exclude_none=True))
+
+        return CancellationResponse.model_validate(data)

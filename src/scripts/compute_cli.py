@@ -12,6 +12,8 @@ from compute.models import ComputeOffer, ComputeServer, ServerRequest, RentalMod
 from compute.providers.sporestack.client import SporeStackClient
 from compute.providers.sporestack.provider import SporeStackProvider
 from compute.providers.nocthost.provider import NoctHostProvider
+from compute.providers.eqvps.client import EQVPSClient
+from compute.providers.eqvps.provider import EQVPSProvider
 
 
 def select_option(options: list):
@@ -135,16 +137,26 @@ def check_rental_cost(price: Price, duration: int | None) -> None:
         print(f"Maximum cost:   ${limit}")
 
     elif price.rental_mode == RentalMode.ONGOING:
-        if price.period != BillingPeriod.HOURLY:
-            raise ValueError("Only hourly ongoing rentals are supported.")
-
         cost = price.amount
-        limit = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
 
-        print(f"Hourly cost:    ${cost}")
-        print(f"Daily estimate: ${cost * 24:.4f}")
-        print(f"Hourly limit:   ${limit}")
-        print("Billing continues until the server is terminated.")
+        if price.period == BillingPeriod.HOURLY:
+            limit = Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
+
+            print(f"Hourly cost:    ${cost}")
+            print(f"Daily estimate: ${cost * 24:.4f}")
+            print(f"Hourly limit:   ${limit}")
+            print("Billing continues until the server is terminated.")
+
+        elif price.period == BillingPeriod.MONTHLY:
+            limit = Decimal(os.getenv("COMPUTE_MAX_MONTHLY_COST_USD", "0"))
+
+            print(f"Monthly cost:   ${cost}")
+            print(f"Monthly limit:  ${limit}")
+            print("One month is charged upfront.")
+            print("The rental automatically renews monthly unless cancelled.")
+
+        else:
+            raise ValueError("Unsupported ongoing billing period.")
 
     else:
         raise ValueError("Unsupported rental mode.")
@@ -291,17 +303,20 @@ def main():
 
     nocthost_client = NoctHost(api_key=os.getenv("NOCTHOST_API_KEY"))
 
+    eqvps_client = EQVPSClient(
+        token=os.getenv("EQVPS_API_TOKEN"),
+        debug=os.getenv("EQVPS_DEBUG", "false").strip().lower() == "true"
+    )
+
     providers: list[ComputeProvider] = [
-        SporeStackProvider(sporestack_client),
-        NoctHostProvider(
-            nocthost_client,
-            max_hourly_usd=Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))
-        )
+        SporeStackProvider(sporestack_client, max_fixed_usd=Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))),
+        NoctHostProvider(nocthost_client, max_hourly_usd=Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))),
+        EQVPSProvider(eqvps_client, max_monthly_usd=Decimal(os.getenv("COMPUTE_MAX_MONTHLY_COST_USD", "0")))
     ]
 
-    provider = providers[0]
-
     try:
+        provider = select_provider(providers)
+
         while True:
             print_menu(provider)
 
@@ -341,15 +356,15 @@ def main():
                     case _:
                         print("Invalid option.")
 
-            except KeyboardInterrupt:
-                print("\nOperation interrupted.")
-                break
-
             except Exception as e:
                 print(f"\nError: {e}")
 
+    except KeyboardInterrupt:
+        print("\nOperation interrupted.")
+
     finally:
         sporestack_client.close()
+        eqvps_client.close()
 
 
 if __name__ == "__main__":

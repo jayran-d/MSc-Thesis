@@ -175,3 +175,106 @@ class CancellationRequest(BaseModel):
     type: CancellationType = CancellationType.END_OF_PERIOD
     reason: str = Field(min_length=3)
     confirm: str | None = None
+    
+class OrderInvoice(BaseModel):
+    id: str
+    number: str
+    status: str
+    total: Decimal
+    currency: str
+    due_at: datetime | None = None
+
+
+class OrderResponse(BaseModel):
+    order_id: str
+    service_id: str | None = None
+    product: str
+    invoice: OrderInvoice
+    paid_from_balance: bool
+    reused: bool = False
+    location: str | None = None
+    message: str
+
+
+class ProductSummary(BaseModel):
+    slug: str
+    name: str
+
+class Order(BaseModel):
+    id: str
+    status: str
+    product: ProductSummary
+    total: Decimal
+    currency: str
+    created_at: datetime
+    invoice_id: str | None = None
+
+
+class OrdersMeta(BaseModel):
+    count: int
+
+class OrdersResponse(BaseModel):
+    data: list[Order]
+    meta: OrdersMeta
+
+
+class ServiceVM(BaseModel):
+    state: str
+    uptime: int | None = None
+
+
+class ServiceAccess(BaseModel):
+    method: str
+    host: str | None = None
+    port: int | None = None
+    internal_port: int | None = None
+    nat: bool | None = None
+    user: str | None = None
+    ipv6: str | None = None
+    ssh_ready: bool = False
+    command: str | None = None
+    command_ipv6: str | None = None
+
+
+class ServiceSpecs(BaseModel):
+    vcpu: int
+    memory_mb: int
+    disk_gb: int
+
+
+class Service(BaseModel):
+    id: str
+    status: str
+    label: str
+    product: ProductSummary
+    created_at: datetime
+    expires_at: datetime | None = None
+    hostname: str | None = None
+    specs: ServiceSpecs | None = None
+    vm: ServiceVM | None = None
+    access: ServiceAccess | None = None
+    queued: bool = False
+    provisioning: bool = False
+    frozen: bool = False
+    access_ready: bool | None = None
+    cancellation: dict | None = None
+
+
+class ServicesResponse(BaseModel):
+    data: list[Service]
+
+
+class ServiceResponse(BaseModel):
+    data: Service
+
+
+class CancellationResponse(BaseModel):
+    type: CancellationType
+    service_id: str
+    scheduled: bool
+    cancel_at: datetime | None = None
+    refund_amount: Decimal | None = None
+    switched_from: str | None = None
+    can_undo: bool
+    message: str
+    warning: str | None = None

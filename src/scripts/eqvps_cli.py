@@ -5,7 +5,6 @@ import config
 from getpass import getpass
 
 from dotenv import set_key
-from pydantic import ValidationError
 
 from compute.providers.eqvps.client import EQVPSClient, EQVPSError
 from compute.providers.eqvps.models import AuthResponse, PaymentIntent, OrderRequest, CancellationType, CancellationRequest
@@ -16,6 +15,8 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from pydantic import BaseModel, ValidationError
+
 # Multiple payment intents can belong to the same checkout.
 attempted_checkouts: set[str] = set()
 
@@ -24,8 +25,12 @@ def print_header(title: str):
 
 
 def print_json(data):
-    print(json.dumps(data, indent=4))
+    if isinstance(data, BaseModel):
+        data = data.model_dump(mode="json")
+    elif isinstance(data, list):
+        data = [item.model_dump(mode="json") if isinstance(item, BaseModel) else item for item in data]
 
+    print(json.dumps(data, indent=4))
 
 def save_token(token: str):
     env_path = config.ROOT / ".env"
