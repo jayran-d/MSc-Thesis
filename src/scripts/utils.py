@@ -2,12 +2,14 @@ import os
 
 from bitcoinlib.wallets import WalletTransaction
 
-from wallet.service import WalletService
-from wallet.models import BitcoinPayment
 from debugging.wallet_debug import print_transaction
+from wallet.models import BitcoinPayment
+from wallet.service import WalletService
 
 
-def prepare_mainnet_payment(payment: BitcoinPayment) -> tuple[WalletService, WalletTransaction, int, int]:
+def prepare_mainnet_payment(
+    payment: BitcoinPayment,
+) -> tuple[WalletService, WalletTransaction, int, int]:
     if os.getenv("WALLET_ALLOW_MAINNET_PAYMENTS", "false").strip().lower() != "true":
         raise PermissionError("Mainnet payments are disabled.")
 

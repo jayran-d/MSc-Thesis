@@ -1,32 +1,32 @@
-from compute.provider import ComputeProvider
+from decimal import Decimal
+from ipaddress import ip_address
+from uuid import uuid4
+
 from compute.models import (
-    ComputeOffer,
-    Price,
     BillingPeriod,
-    OperatingSystem,
-    Region,
-    ServerRequest,
+    ComputeOffer,
     ComputeServer,
-    ServerStatus,
-    RentalMode,
     NetworkType,
+    OperatingSystem,
+    Price,
+    Region,
+    RentalMode,
+    ServerRequest,
+    ServerStatus,
 )
+from compute.provider import ComputeProvider
 
 from .client import EQVPSClient
-from decimal import Decimal
-from uuid import uuid4
-from ipaddress import ip_address
-
 from .models import (
-    Product,
-    OrderRequest,
-    Service,
     CancellationRequest,
     CancellationType,
+    OrderRequest,
+    Product,
+    Service,
 )
 
-class EQVPSProvider(ComputeProvider):
 
+class EQVPSProvider(ComputeProvider):
     def __init__(self, client: EQVPSClient, max_monthly_usd: Decimal = Decimal("3.00")):
         self.client = client
         self.max_monthly_usd = max_monthly_usd
@@ -49,16 +49,11 @@ class EQVPSProvider(ComputeProvider):
         product = self._get_product(offer)
 
         return [
-            OperatingSystem(id=str(os.id), name=os.name)
-            for os in product.available_os
+            OperatingSystem(id=str(os.id), name=os.name) for os in product.available_os
         ]
 
     def get_regions(self, offer: ComputeOffer) -> list[Region]:
-        return [
-            Region(id="de", name="Germany"),
-            Region(id="fi", name="Finland")
-        ]
-
+        return [Region(id="de", name="Germany"), Region(id="fi", name="Finland")]
 
     def provision_server(self, request: ServerRequest) -> ComputeServer:
         if request.billing_period != BillingPeriod.MONTHLY:
@@ -78,10 +73,13 @@ class EQVPSProvider(ComputeProvider):
             raise ValueError("Unsupported EQVPS location.")
 
         price = next(
-            (p for p in request.offer.prices
-            if p.period == BillingPeriod.MONTHLY
-            and p.rental_mode == RentalMode.ONGOING),
-            None
+            (
+                p
+                for p in request.offer.prices
+                if p.period == BillingPeriod.MONTHLY
+                and p.rental_mode == RentalMode.ONGOING
+            ),
+            None,
         )
 
         if price is None or price.currency != "USD":
@@ -90,7 +88,11 @@ class EQVPSProvider(ComputeProvider):
         # EQVPS charges one month upfront.
         limits = self.client.get_order_limits(product.slug, 1, request.region_id)
 
-        if limits.currency != "USD" or not limits.term_price.is_finite() or limits.term_price <= 0:
+        if (
+            limits.currency != "USD"
+            or not limits.term_price.is_finite()
+            or limits.term_price <= 0
+        ):
             raise ValueError("Invalid order price.")
 
         if limits.max_quantity < 1:
@@ -99,7 +101,11 @@ class EQVPSProvider(ComputeProvider):
         if limits.term_price > price.amount:
             raise ValueError("Order price exceeds the selected offer price.")
 
-        if not self.max_monthly_usd.is_finite() or self.max_monthly_usd <= 0 or limits.term_price > self.max_monthly_usd:
+        if (
+            not self.max_monthly_usd.is_finite()
+            or self.max_monthly_usd <= 0
+            or limits.term_price > self.max_monthly_usd
+        ):
             raise PermissionError("Order exceeds the monthly spending limit.")
 
         balance = self.client.get_balance()
@@ -115,7 +121,7 @@ class EQVPSProvider(ComputeProvider):
             ssh_key=request.ssh_public_key,
             months=1,
             location=request.region_id,
-            idempotency_key=uuid4().hex
+            idempotency_key=uuid4().hex,
         )
 
         order = self.client.create_order(order_request)
@@ -136,27 +142,24 @@ class EQVPSProvider(ComputeProvider):
             operating_system_id=request.operating_system_id,
             region_id=order.location or request.region_id,
             network_type=NetworkType(product.specs.network.value),
-            autorenew=True
+            autorenew=True,
         )
-    
-    
+
     def get_servers(self) -> list[ComputeServer]:
         services = self.client.get_services()
 
         return [self._to_compute_server(service) for service in services]
-
 
     def get_server(self, server_id: str) -> ComputeServer:
         service = self.client.get_service(server_id)
 
         return self._to_compute_server(service)
 
-
     def terminate_server(self, server_id: str) -> None:
         request = CancellationRequest(
             type=CancellationType.IMMEDIATE,
             reason="Server termination requested",
-            confirm="DELETE"
+            confirm="DELETE",
         )
 
         self.client.cancel_service(server_id, request)
@@ -173,7 +176,6 @@ class EQVPSProvider(ComputeProvider):
 
         return product
 
-   
     def _to_server_status(self, service: Service) -> ServerStatus:
         status = service.status.lower()
 
@@ -205,17 +207,29 @@ class EQVPSProvider(ComputeProvider):
                 return ServerStatus.STOPPED
 
         return ServerStatus.UNKNOWN
-   
-   
+
     def _to_compute_offer(self, product: Product) -> ComputeOffer:
         prices = []
 
         for plan in product.plans:
             if plan.period.value == "month":
-                prices.append(Price(amount=plan.amount, currency=plan.currency, period=BillingPeriod.MONTHLY, rental_mode=RentalMode.ONGOING))
+                prices.append(
+                    Price(
+                        amount=plan.amount,
+                        currency=plan.currency,
+                        period=BillingPeriod.MONTHLY,
+                        rental_mode=RentalMode.ONGOING,
+                    )
+                )
 
             elif plan.period.value == "year":
-                prices.append(Price(amount=plan.amount, currency=plan.currency, period=BillingPeriod.ANNUALLY))
+                prices.append(
+                    Price(
+                        amount=plan.amount,
+                        currency=plan.currency,
+                        period=BillingPeriod.ANNUALLY,
+                    )
+                )
 
         return ComputeOffer(
             id=product.slug,
@@ -227,10 +241,10 @@ class EQVPSProvider(ComputeProvider):
             disk_gb=product.specs.disk_gb,
             prices=prices,
             network_type=NetworkType(product.specs.network.value),
-            public_ipv4=product.specs.ipv4 > 0 #This is usually either 1 or 0. (True or false) as returned by the api
+            public_ipv4=product.specs.ipv4
+            > 0,  # This is usually either 1 or 0. (True or false) as returned by the api
         )
-        
-   
+
     def _to_compute_server(self, service: Service) -> ComputeServer:
         network_type = NetworkType.UNKNOWN
 
@@ -277,11 +291,15 @@ class EQVPSProvider(ComputeProvider):
             ssh_port=ssh_port,
             ssh_username=ssh_username,
             created_at=int(service.created_at.timestamp()),
-            expires_at=int(service.expires_at.timestamp()) if service.expires_at else None,
+            expires_at=int(service.expires_at.timestamp())
+            if service.expires_at
+            else None,
             autorenew=(
-                False if service.cancellation
-                or self._to_server_status(service) in (ServerStatus.TERMINATING, ServerStatus.TERMINATED)
+                False
+                if service.cancellation
+                or self._to_server_status(service)
+                in (ServerStatus.TERMINATING, ServerStatus.TERMINATED)
                 else None
             ),
-            network_type=network_type
+            network_type=network_type,
         )

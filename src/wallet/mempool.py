@@ -2,7 +2,6 @@ import requests
 
 
 class MempoolClient:
-
     def __init__(self):
         self.base_url = "https://mempool.space/api"
 
@@ -30,16 +29,20 @@ class MempoolClient:
                     confirmations = block_height - status["block_height"] + 1
 
                     if confirmations < 1:
-                        raise RuntimeError("Inconsistent block height. Synchronize again.")
+                        raise RuntimeError(
+                            "Inconsistent block height. Synchronize again."
+                        )
 
                 # Convert to BitcoinLib's UTXO format.
-                utxos.append({
-                    "address": address,
-                    "txid": utxo["txid"],
-                    "output_n": utxo["vout"],
-                    "value": utxo["value"],
-                    "confirmations": confirmations,
-                    "script": ""
-                })
+                utxos.append(
+                    {
+                        "address": address,
+                        "txid": utxo["txid"],
+                        "output_n": utxo["vout"],
+                        "value": utxo["value"],
+                        "confirmations": confirmations,
+                        "script": "",
+                    }
+                )
 
         return utxos

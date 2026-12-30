@@ -1,24 +1,32 @@
-import os
 import json
-import config
-
-from getpass import getpass
-
-from dotenv import set_key
-
-from compute.providers.eqvps.client import EQVPSClient, EQVPSError
-from compute.providers.eqvps.models import AuthResponse, PaymentIntent, OrderRequest, CancellationType, CancellationRequest
-from compute.providers.eqvps.payments import extract_checkout_token, intent_to_bitcoin_payment, verify_intent
-from scripts.utils import prepare_mainnet_payment, confirm_payment
+import os
 from decimal import Decimal
-
+from getpass import getpass
 from pathlib import Path
 from uuid import uuid4
 
+from dotenv import set_key
 from pydantic import BaseModel, ValidationError
+
+import config
+from compute.providers.eqvps.client import EQVPSClient, EQVPSError
+from compute.providers.eqvps.models import (
+    AuthResponse,
+    CancellationRequest,
+    CancellationType,
+    OrderRequest,
+    PaymentIntent,
+)
+from compute.providers.eqvps.payments import (
+    extract_checkout_token,
+    intent_to_bitcoin_payment,
+    verify_intent,
+)
+from scripts.utils import confirm_payment, prepare_mainnet_payment
 
 # Multiple payment intents can belong to the same checkout.
 attempted_checkouts: set[str] = set()
+
 
 def print_header(title: str):
     print(f"\n========== {title} ==========")
@@ -28,9 +36,13 @@ def print_json(data):
     if isinstance(data, BaseModel):
         data = data.model_dump(mode="json")
     elif isinstance(data, list):
-        data = [item.model_dump(mode="json") if isinstance(item, BaseModel) else item for item in data]
+        data = [
+            item.model_dump(mode="json") if isinstance(item, BaseModel) else item
+            for item in data
+        ]
 
     print(json.dumps(data, indent=4))
+
 
 def save_token(token: str):
     env_path = config.ROOT / ".env"
@@ -92,7 +104,7 @@ def set_token(client: EQVPSClient):
     client.set_token(token)
 
     print("API token configured.")
-    
+
     if input("Save token to .env? [y/N]: ").strip().lower() == "y":
         save_token(token)
 
@@ -106,6 +118,7 @@ def get_balance(client: EQVPSClient):
     print(f"Real balance:  ${balance.real_balance:.2f}")
     print(f"Promo balance: ${balance.promo_balance:.2f}")
     print(f"Promo scope:   {balance.promo_scope}")
+
 
 def top_up_balance(client: EQVPSClient):
     print_header("Top Up Balance")
@@ -124,6 +137,7 @@ def top_up_balance(client: EQVPSClient):
     print(response.model_dump_json(indent=4))
     print("\nNo Bitcoin has been sent.")
 
+
 def print_payment_intent(intent: PaymentIntent):
     print(intent.model_dump_json(indent=4))
 
@@ -141,6 +155,7 @@ def create_payment_intent(client: EQVPSClient):
 
     print_payment_intent(intent)
     print("\nNo Bitcoin has been sent.")
+
 
 def pay_intent(client: EQVPSClient):
     print_header("Pay Bitcoin Payment Intent")
@@ -181,11 +196,18 @@ def pay_intent(client: EQVPSClient):
     # Track before broadcasting because the broadcast outcome may be uncertain.
     attempted_checkouts.add(checkout_token)
 
-    txid = wallet.execute_payment(transaction, payment=payment, approved=True, max_fee_sats=max_fee_sats, max_total_sats=max_total_sats)
+    txid = wallet.execute_payment(
+        transaction,
+        payment=payment,
+        approved=True,
+        max_fee_sats=max_fee_sats,
+        max_total_sats=max_total_sats,
+    )
 
     print(f"\nTransaction ID: {txid}")
     print(f"Explorer: https://mempool.space/tx/{txid}")
     print("Check payment intent status and account balance to confirm settlement.")
+
 
 def get_payment_intent(client: EQVPSClient):
     print_header("Get Payment Intent")
@@ -200,7 +222,8 @@ def get_payment_intent(client: EQVPSClient):
     intent = client.get_payment_intent(checkout_token, intent_id)
 
     print_payment_intent(intent)
-    
+
+
 def get_checkout(client: EQVPSClient):
     print_header("Get Checkout")
 
@@ -210,7 +233,8 @@ def get_checkout(client: EQVPSClient):
     checkout = client.get_checkout(checkout_token)
 
     print(checkout.model_dump_json(indent=4))
-    
+
+
 def list_products(client: EQVPSClient):
     print_header("Available Products")
 
@@ -231,6 +255,7 @@ def list_products(client: EQVPSClient):
 
     print(f"\nTotal products: {len(products)}")
 
+
 def list_operating_systems(client: EQVPSClient):
     print_header("Available Operating Systems")
 
@@ -245,7 +270,8 @@ def list_operating_systems(client: EQVPSClient):
 
     for operating_system in product.available_os:
         print(f"  {operating_system.id}: {operating_system.name}")
-        
+
+
 def get_order_limits(client: EQVPSClient):
     print_header("Order Pricing and Limits")
 
@@ -264,7 +290,8 @@ def get_order_limits(client: EQVPSClient):
 
     limits = client.get_order_limits(product, months, location)
     print(limits.model_dump_json(indent=4))
-    
+
+
 def create_order(client: EQVPSClient):
     print_header("Order VPS")
 
@@ -287,7 +314,7 @@ def create_order(client: EQVPSClient):
         ssh_key=ssh_key,
         location=location,
         months=months,
-        idempotency_key=uuid4().hex
+        idempotency_key=uuid4().hex,
     )
 
     products = client.get_products()
@@ -348,7 +375,10 @@ def create_order(client: EQVPSClient):
 
     current_limits = client.get_order_limits(product_slug, months, location)
 
-    if current_limits.term_price != limits.term_price or current_limits.currency != limits.currency:
+    if (
+        current_limits.term_price != limits.term_price
+        or current_limits.currency != limits.currency
+    ):
         raise ValueError("Order price has changed.")
 
     if current_limits.max_quantity < 1:
@@ -362,7 +392,8 @@ def create_order(client: EQVPSClient):
     result = client.create_order(request)
 
     print_json(result)
-    
+
+
 def list_orders(client: EQVPSClient):
     print_header("List Orders")
 
@@ -384,7 +415,8 @@ def get_service(client: EQVPSClient):
         raise ValueError("Service ID is required.")
 
     print_json(client.get_service(service_id))
-    
+
+
 def cancel_service(client: EQVPSClient):
     print_header("Cancel Service")
 
@@ -422,9 +454,12 @@ def cancel_service(client: EQVPSClient):
         if input("Type CANCEL to disable renewal: ").strip() != "CANCEL":
             return
 
-    request = CancellationRequest(type=cancellation_type, reason=reason, confirm=confirm)
+    request = CancellationRequest(
+        type=cancellation_type, reason=reason, confirm=confirm
+    )
 
     print_json(client.cancel_service(service_id, request))
+
 
 ACTIONS = {
     "1": ("Register account", register_account),

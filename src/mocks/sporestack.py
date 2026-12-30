@@ -1,15 +1,24 @@
-
-import time
 import secrets
-
+import time
 from decimal import Decimal
 
-from compute.providers.sporestack.models import Provider, Flavor, OperatingSystem, Currency, TokenInvoice, Invoice, TokenBalance, Server, ServerLaunchRequest, ServerLaunchResponse, BillingCycle
 from compute.providers.sporestack.client import SporeStackError
+from compute.providers.sporestack.models import (
+    BillingCycle,
+    Currency,
+    Flavor,
+    Invoice,
+    OperatingSystem,
+    Provider,
+    Server,
+    ServerLaunchRequest,
+    ServerLaunchResponse,
+    TokenBalance,
+    TokenInvoice,
+)
 
 
 class MockSporeStackClient:
-
     def __init__(self, payment_address: str) -> None:
         self.payment_address = payment_address
         self.token = None
@@ -67,13 +76,23 @@ class MockSporeStackClient:
 
         return [f for f in flavors if provider is None or f.provider == provider]
 
-    def get_operating_systems(self, provider: Provider | None = None) -> list[OperatingSystem]:
+    def get_operating_systems(
+        self, provider: Provider | None = None
+    ) -> list[OperatingSystem]:
         operating_systems = [
-            OperatingSystem(slug="debian-12", name="Debian 12", provider=Provider.DUMMY),
-            OperatingSystem(slug="ubuntu-24.04", name="Ubuntu 24.04", provider=Provider.DUMMY),
+            OperatingSystem(
+                slug="debian-12", name="Debian 12", provider=Provider.DUMMY
+            ),
+            OperatingSystem(
+                slug="ubuntu-24.04", name="Ubuntu 24.04", provider=Provider.DUMMY
+            ),
         ]
 
-        return [os for os in operating_systems if provider is None or os.provider == provider]
+        return [
+            os
+            for os in operating_systems
+            if provider is None or os.provider == provider
+        ]
 
     def get_available_regions(self, provider: Provider, flavor: str) -> list[str]:
         if not any(f.slug == flavor for f in self.get_flavors(provider)):
@@ -95,7 +114,7 @@ class MockSporeStackClient:
         now = int(time.time())
 
         # Artificial exchange rate for inexpensive Testnet4 experiments.
-        fiat_per_coin = Decimal("1000000")
+        fiat_per_coin = Decimal(1000000)
         amount_btc = Decimal(dollars) / fiat_per_coin
 
         invoice = TokenInvoice(
@@ -161,15 +180,23 @@ class MockSporeStackClient:
     def launch_server(self, request: ServerLaunchRequest) -> ServerLaunchResponse:
         token = self._require_token()
 
-        flavor = next((f for f in self.get_flavors(request.provider) if f.slug == request.flavor), None)
+        flavor = next(
+            (f for f in self.get_flavors(request.provider) if f.slug == request.flavor),
+            None,
+        )
 
         if flavor is None:
             raise SporeStackError("Unknown flavor.")
 
-        if request.region not in self.get_available_regions(request.provider, request.flavor):
+        if request.region not in self.get_available_regions(
+            request.provider, request.flavor
+        ):
             raise SporeStackError("Region unavailable.")
 
-        if not any(os.slug == request.operating_system for os in self.get_operating_systems(request.provider)):
+        if not any(
+            os.slug == request.operating_system
+            for os in self.get_operating_systems(request.provider)
+        ):
             raise SporeStackError("Operating system unavailable.")
 
         if request.autorenew or request.billing_cycle != BillingCycle.DAILY:
@@ -214,7 +241,11 @@ class MockSporeStackClient:
     def get_servers(self) -> list[Server]:
         token = self._require_token()
 
-        return [server.model_copy(deep=True) for machine_id, server in self._servers.items() if self._server_owners[machine_id] == token]
+        return [
+            server.model_copy(deep=True)
+            for machine_id, server in self._servers.items()
+            if self._server_owners[machine_id] == token
+        ]
 
     def delete_server(self, machine_id: str) -> None:
         server = self.get_server(machine_id)

@@ -1,13 +1,18 @@
-from bitcoinlib.wallets import Wallet, wallet_create_or_open, WalletTransaction
 from bitcoinlib.transactions import Output
+from bitcoinlib.wallets import Wallet, WalletTransaction, wallet_create_or_open
 
 from .mempool import MempoolClient
 from .models import BitcoinPayment
 
 
 class WalletService:
-
-    def __init__(self, wallet_name: str, network: str, allow_mainnet: bool = False, keys: str = ""):
+    def __init__(
+        self,
+        wallet_name: str,
+        network: str,
+        allow_mainnet: bool = False,
+        keys: str = "",
+    ):
         if network not in ("bitcoin", "testnet4"):
             raise ValueError("Unsupported wallet network.")
 
@@ -19,7 +24,9 @@ class WalletService:
         if network == "bitcoin" and not keys:
             self.wallet = Wallet(wallet_name)
         else:
-            self.wallet = wallet_create_or_open(wallet_name, keys=keys, network=network, witness_type="segwit")
+            self.wallet = wallet_create_or_open(
+                wallet_name, keys=keys, network=network, witness_type="segwit"
+            )
 
         if self.wallet.network.name != self.network:
             raise RuntimeError("Wallet network mismatch.")
@@ -43,7 +50,9 @@ class WalletService:
 
         return sum(utxo["value"] for utxo in self.get_utxos())
 
-    def prepare_payment(self, recipient_address: str, amount_sats: int) -> WalletTransaction:
+    def prepare_payment(
+        self, recipient_address: str, amount_sats: int
+    ) -> WalletTransaction:
         if type(amount_sats) is not int or amount_sats <= 0:
             raise ValueError("Payment amount must be a positive integer.")
 
@@ -52,37 +61,61 @@ class WalletService:
         return self.wallet.transaction_create(
             output_arr=[(recipient_address, amount_sats)],
             network=self.network,
-            min_confirms=1
+            min_confirms=1,
         )
 
-    def validate_payment(self, transaction: WalletTransaction, payment: BitcoinPayment, max_fee_sats: int = 1000, max_total_sats: int | None = None) -> None:
-        if transaction.hdwallet is not self.wallet or transaction.network.name != self.network:
+    def validate_payment(
+        self,
+        transaction: WalletTransaction,
+        payment: BitcoinPayment,
+        max_fee_sats: int = 1000,
+        max_total_sats: int | None = None,
+    ) -> None:
+        if (
+            transaction.hdwallet is not self.wallet
+            or transaction.network.name != self.network
+        ):
             raise ValueError("Transaction wallet or network mismatch.")
 
         wallet_addresses = set(self.wallet.addresslist())
 
-        recipient_amount = sum(o.value for o in transaction.outputs if o.address == payment.address)
+        recipient_amount = sum(
+            o.value for o in transaction.outputs if o.address == payment.address
+        )
 
         if recipient_amount != payment.amount_sats:
             raise ValueError("Transaction payment amount mismatch.")
 
         for output in transaction.outputs:
-            if output.address != payment.address and output.address not in wallet_addresses:
+            if (
+                output.address != payment.address
+                and output.address not in wallet_addresses
+            ):
                 raise ValueError("Unexpected transaction output.")
 
-            expected = Output(output.value, address=output.address, network=self.network)
+            expected = Output(
+                output.value, address=output.address, network=self.network
+            )
 
             if output.value <= 0 or output.lock_script != expected.lock_script:
                 raise ValueError("Invalid transaction output.")
 
         # Verify that inputs are still confirmed and available.
-        available = {(u["txid"], u["output_n"]): u["value"] for u in self.get_utxos(min_confirms=1)}
+        available = {
+            (u["txid"], u["output_n"]): u["value"]
+            for u in self.get_utxos(min_confirms=1)
+        }
 
         for tx_input in transaction.inputs:
-            if available.pop((tx_input.prev_txid.hex(), tx_input.output_n_int), None) != tx_input.value:
+            if (
+                available.pop((tx_input.prev_txid.hex(), tx_input.output_n_int), None)
+                != tx_input.value
+            ):
                 raise ValueError("Transaction input is unavailable or invalid.")
 
-        fee = sum(i.value for i in transaction.inputs) - sum(o.value for o in transaction.outputs)
+        fee = sum(i.value for i in transaction.inputs) - sum(
+            o.value for o in transaction.outputs
+        )
 
         if not 0 <= fee <= max_fee_sats:
             raise ValueError("Transaction fee exceeds permitted limits.")
@@ -97,7 +130,15 @@ class WalletService:
             if payment.amount_sats + fee > max_total_sats:
                 raise PermissionError("Transaction exceeds permitted spending limit.")
 
-    def execute_payment(self, transaction: WalletTransaction, *, payment: BitcoinPayment, approved: bool = False, max_fee_sats: int = 1000, max_total_sats: int | None = None) -> str:
+    def execute_payment(
+        self,
+        transaction: WalletTransaction,
+        *,
+        payment: BitcoinPayment,
+        approved: bool = False,
+        max_fee_sats: int = 1000,
+        max_total_sats: int | None = None,
+    ) -> str:
         if not approved:
             raise PermissionError("Payment has not been approved.")
 
@@ -117,10 +158,14 @@ class WalletService:
         try:
             transaction.send(broadcast=True)
         except Exception as exc:
-            raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.") from exc
+            raise RuntimeError(
+                "Broadcast outcome uncertain. Check transaction status before retrying."
+            ) from exc
 
         if not transaction.pushed:
-            raise RuntimeError("Broadcast outcome uncertain. Check transaction status before retrying.")
+            raise RuntimeError(
+                "Broadcast outcome uncertain. Check transaction status before retrying."
+            )
 
         return transaction.txid
 
@@ -133,10 +178,7 @@ class WalletService:
         utxos = client.get_utxos(addresses)
 
         self.wallet.utxos_update(
-            utxos=utxos,
-            account_id=account_id,
-            networks=self.network,
-            rescan_all=True
+            utxos=utxos, account_id=account_id, networks=self.network, rescan_all=True
         )
 
         fields = ("txid", "output_n", "value", "address", "confirmations")

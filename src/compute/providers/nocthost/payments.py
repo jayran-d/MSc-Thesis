@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from nocthost import NoctHost
 
@@ -36,7 +36,7 @@ def deposit_to_bitcoin_payment(deposit: Deposit) -> BitcoinPayment:
     if deposit.status != DepositStatus.PENDING:
         raise ValueError("Deposit is not pending.")
 
-    remaining = (payment_expiration(deposit) - datetime.now(timezone.utc)).total_seconds()
+    remaining = (payment_expiration(deposit) - datetime.now(UTC)).total_seconds()
 
     if remaining < 600:
         raise ValueError("Payment instructions expire too soon.")

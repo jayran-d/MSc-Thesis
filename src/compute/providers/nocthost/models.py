@@ -45,6 +45,7 @@ class TokenScope(str, Enum):
 # Onboarding
 # --------------------------------------------------
 
+
 class RegistrationRequest(NoctHostModel):
     email: str = Field(max_length=254)
     password: str = Field(min_length=8, max_length=128, repr=False)
@@ -73,7 +74,9 @@ class APIKeyRequest(NoctHostModel):
     scopes: list[TokenScope] = Field(min_length=1, max_length=6)
 
     # Optional provider-enforced restrictions.
-    max_hourly_usd: Decimal | None = Field(default=None, alias="maxHourlyUsd", gt=0, le=100000)
+    max_hourly_usd: Decimal | None = Field(
+        default=None, alias="maxHourlyUsd", gt=0, le=100000
+    )
     max_servers: int | None = Field(default=None, alias="maxServers", ge=1, le=10000)
     expires_at: datetime | None = Field(default=None, alias="expiresAt")
 
@@ -100,6 +103,7 @@ class APIKeyResponse(NoctHostModel):
 # Billing and payments
 # --------------------------------------------------
 
+
 class Billing(NoctHostModel):
     balance: Decimal
     hourly_spend: Decimal = Field(alias="hourlySpend")
@@ -118,7 +122,9 @@ class CurrenciesResponse(NoctHostModel):
     currencies: list[Currency]
     min_usd: Decimal = Field(alias="minUsd")
     coin_min_usd: dict[str, Decimal] = Field(alias="coinMinUsd")
-    sanctions_attested_at: datetime | None = Field(default=None, alias="sanctionsAttestedAt")
+    sanctions_attested_at: datetime | None = Field(
+        default=None, alias="sanctionsAttestedAt"
+    )
 
 
 class DepositRequest(NoctHostModel):
@@ -131,6 +137,7 @@ class DepositRequest(NoctHostModel):
 
     # Must be explicitly provided if the account requires attestation.
     sanctions_attested: bool | None = Field(default=None, alias="sanctionsAttested")
+
 
 class DepositExchange(NoctHostModel):
     trade_id: str = Field(alias="tradeId")
@@ -147,6 +154,7 @@ class DepositExchange(NoctHostModel):
     created_at: datetime = Field(alias="createdAt")
     expires_at: datetime = Field(alias="expiresAt")
     can_requote: bool = Field(alias="canRequote")
+
 
 class Deposit(NoctHostModel):
     id: str
@@ -174,6 +182,7 @@ class DepositResponse(NoctHostModel):
 # --------------------------------------------------
 # Compute discovery
 # --------------------------------------------------
+
 
 class Provider(NoctHostModel):
     id: str
@@ -221,6 +230,7 @@ class PricingResponse(NoctHostModel):
 # Server provisioning
 # --------------------------------------------------
 
+
 class ServerLaunchRequest(NoctHostModel):
     label: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
 
@@ -231,16 +241,22 @@ class ServerLaunchRequest(NoctHostModel):
     os_id: int | None = Field(default=None, alias="osId", gt=0)
 
     # NoctHost requires a root password for Linux servers.
-    password: str = Field(min_length=12, max_length=72, pattern=r"^[\x21-\x7E]+$", repr=False)
+    password: str = Field(
+        min_length=12, max_length=72, pattern=r"^[\x21-\x7E]+$", repr=False
+    )
 
     ssh_key: str = Field(alias="sshKey", min_length=60, max_length=4096)
     ssh_password_login: bool = Field(default=False, alias="sshPasswordLogin")
 
-    billing_cycle: BillingCycle = Field(default=BillingCycle.HOURLY, alias="billingCycle")
+    billing_cycle: BillingCycle = Field(
+        default=BillingCycle.HOURLY, alias="billingCycle"
+    )
 
     auto_backup: bool = Field(default=False, alias="autoBackup")
 
-    expected_monthly_usd: Decimal | None = Field(default=None, alias="expectedMonthlyUsd", gt=0, le=100000)
+    expected_monthly_usd: Decimal | None = Field(
+        default=None, alias="expectedMonthlyUsd", gt=0, le=100000
+    )
 
 
 class Quote(NoctHostModel):
@@ -273,6 +289,7 @@ class Quote(NoctHostModel):
 # --------------------------------------------------
 # Server management
 # --------------------------------------------------
+
 
 class Server(NoctHostModel):
     id: str

@@ -1,10 +1,9 @@
 from abc import ABC, abstractmethod
 
-from .models import ComputeOffer, OperatingSystem, Region, ServerRequest, ComputeServer
+from .models import ComputeOffer, ComputeServer, OperatingSystem, Region, ServerRequest
 
 
 class ComputeProvider(ABC):
-
     @property
     @abstractmethod
     def name(self) -> str:

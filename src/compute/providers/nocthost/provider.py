@@ -1,16 +1,33 @@
 import secrets
-
 from decimal import Decimal
+
 from nocthost import NoctHost
 
+from compute.models import (
+    BillingPeriod,
+    ComputeOffer,
+    ComputeServer,
+    OperatingSystem,
+    Price,
+    Region,
+    RentalMode,
+    ServerRequest,
+    ServerStatus,
+)
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode
 
-from .models import Plan, PricingResponse, Server, ServerStatus as NoctHostServerStatus, ServerLaunchRequest, BillingCycle, Quote
+from .models import (
+    BillingCycle,
+    Plan,
+    PricingResponse,
+    Quote,
+    Server,
+    ServerLaunchRequest,
+)
+from .models import ServerStatus as NoctHostServerStatus
 
 
 class NoctHostProvider(ComputeProvider):
-
     def __init__(self, client: NoctHost, max_hourly_usd: Decimal = Decimal("0.05")):
         self.client = client
         self.max_hourly_usd = max_hourly_usd
@@ -29,14 +46,15 @@ class NoctHostProvider(ComputeProvider):
         return [
             self._to_compute_offer(plan)
             for plan in pricing.offers
-            if plan.kind == "vps" and plan.your_hourly_price > 0
+            if plan.kind == "vps"
+            and plan.your_hourly_price > 0
             and plan.public_ipv4 is not False
         ]
 
     def get_operating_systems(self, offer: ComputeOffer) -> list[OperatingSystem]:
         return [
             OperatingSystem(id="2284", name="Ubuntu 24.04 LTS"),
-            OperatingSystem(id="1743", name="Ubuntu 22.04 LTS")
+            OperatingSystem(id="1743", name="Ubuntu 22.04 LTS"),
         ]
 
     def get_regions(self, offer: ComputeOffer) -> list[Region]:
@@ -49,7 +67,10 @@ class NoctHostProvider(ComputeProvider):
         if request.offer.provider != self.name:
             raise ValueError("Offer does not belong to NoctHost.")
 
-        if request.rental_mode != RentalMode.ONGOING or request.billing_period != BillingPeriod.HOURLY:
+        if (
+            request.rental_mode != RentalMode.ONGOING
+            or request.billing_period != BillingPeriod.HOURLY
+        ):
             raise ValueError("Only ongoing hourly rentals are supported.")
 
         if not request.offer.infrastructure_provider:
@@ -65,7 +86,7 @@ class NoctHostProvider(ComputeProvider):
             os_id=int(request.operating_system_id),
             billing_cycle=BillingCycle.HOURLY.value,
             auto_backup=False,
-            public_ipv4=True
+            public_ipv4=True,
         )
 
         return Quote.model_validate(data)
@@ -82,7 +103,11 @@ class NoctHostProvider(ComputeProvider):
         if not 0 < quote.hourly_price <= self.max_hourly_usd:
             raise ValueError("Hourly price exceeds the permitted limit.")
 
-        price = next(p for p in request.offer.prices if p.period == BillingPeriod.HOURLY and p.rental_mode == RentalMode.ONGOING)
+        price = next(
+            p
+            for p in request.offer.prices
+            if p.period == BillingPeriod.HOURLY and p.rental_mode == RentalMode.ONGOING
+        )
 
         if quote.hourly_price > price.amount:
             raise ValueError("Hourly price increased. Select the offer again.")
@@ -103,7 +128,7 @@ class NoctHostProvider(ComputeProvider):
             ssh_key=request.ssh_public_key,
             ssh_password_login=False,
             billing_cycle=BillingCycle.HOURLY,
-            auto_backup=False
+            auto_backup=False,
         )
 
         data = self.client.servers.create(
@@ -129,7 +154,9 @@ class NoctHostProvider(ComputeProvider):
         ]
 
     def get_server(self, server_id: str) -> ComputeServer:
-        return self._to_compute_server(Server.model_validate(self.client.servers.get(server_id)))
+        return self._to_compute_server(
+            Server.model_validate(self.client.servers.get(server_id))
+        )
 
     def terminate_server(self, server_id: str) -> None:
         response = self.client.servers.destroy(server_id)
@@ -139,11 +166,17 @@ class NoctHostProvider(ComputeProvider):
 
     def _to_compute_offer(self, plan: Plan) -> ComputeOffer:
         prices = [
-            Price(amount=plan.your_hourly_price, period=BillingPeriod.HOURLY, rental_mode=RentalMode.ONGOING)
+            Price(
+                amount=plan.your_hourly_price,
+                period=BillingPeriod.HOURLY,
+                rental_mode=RentalMode.ONGOING,
+            )
         ]
 
         if plan.your_monthly_price > 0:
-            prices.append(Price(amount=plan.your_monthly_price, period=BillingPeriod.MONTHLY))
+            prices.append(
+                Price(amount=plan.your_monthly_price, period=BillingPeriod.MONTHLY)
+            )
 
         return ComputeOffer(
             id=plan.plan_id,
@@ -153,9 +186,11 @@ class NoctHostProvider(ComputeProvider):
             vcpu=plan.vcpu,
             memory_mb=int(plan.ram_gb * 1024),
             disk_gb=plan.disk_gb,
-            bandwidth_gb=float(plan.traffic_gb) if plan.traffic_gb is not None else None,
+            bandwidth_gb=float(plan.traffic_gb)
+            if plan.traffic_gb is not None
+            else None,
             prices=prices,
-            region_id=plan.region_id
+            region_id=plan.region_id,
         )
 
     def _to_compute_server(self, server: Server) -> ComputeServer:
@@ -167,7 +202,7 @@ class NoctHostProvider(ComputeProvider):
             NoctHostServerStatus.ARCHIVED: ServerStatus.ARCHIVED,
             NoctHostServerStatus.DESTROYING: ServerStatus.TERMINATING,
             NoctHostServerStatus.DESTROYED: ServerStatus.TERMINATED,
-            NoctHostServerStatus.ERROR: ServerStatus.FAILED
+            NoctHostServerStatus.ERROR: ServerStatus.FAILED,
         }
 
         ssh_available = server.access_type == "ssh" and server.nat is None
@@ -185,5 +220,5 @@ class NoctHostProvider(ComputeProvider):
             ssh_host=(server.ipv4 or server.ipv6 or None) if ssh_available else None,
             ssh_username="root" if ssh_available else None,
             created_at=int(server.created_at.timestamp()),
-            autorenew=server.autorenew
+            autorenew=server.autorenew,
         )

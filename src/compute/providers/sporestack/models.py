@@ -37,8 +37,8 @@ class Flavor(BaseModel):
     price: int = 0
 
     # USD
-    monthly_price: Decimal = Decimal("0")
-    annual_price: Decimal = Decimal("0")
+    monthly_price: Decimal = Decimal(0)
+    annual_price: Decimal = Decimal(0)
 
     ipv4: str
     ipv6: str

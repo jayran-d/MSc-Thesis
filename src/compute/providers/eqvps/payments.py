@@ -1,11 +1,10 @@
-from datetime import datetime, timezone, timedelta
-
-from compute.providers.eqvps.models import PaymentIntent
-from wallet.models import BitcoinPayment
-from wallet.payment_uri import btc_to_sats
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from compute.providers.eqvps.client import EQVPSClient
+from compute.providers.eqvps.models import PaymentIntent
+from wallet.models import BitcoinPayment
+from wallet.payment_uri import btc_to_sats
 
 
 def intent_to_bitcoin_payment(intent: PaymentIntent) -> BitcoinPayment:
@@ -18,7 +17,12 @@ def intent_to_bitcoin_payment(intent: PaymentIntent) -> BitcoinPayment:
     if intent.tx_hash:
         raise ValueError("A transaction is already associated with this intent.")
 
-    if intent.network != "btc-btc" or intent.blockchain != "BTC" or intent.currency != "BTC" or not intent.native:
+    if (
+        intent.network != "btc-btc"
+        or intent.blockchain != "BTC"
+        or intent.currency != "BTC"
+        or not intent.native
+    ):
         raise ValueError("Only native Bitcoin payments are supported.")
 
     if intent.tag or intent.memo:
@@ -30,10 +34,12 @@ def intent_to_bitcoin_payment(intent: PaymentIntent) -> BitcoinPayment:
     if intent.expires_at.utcoffset() is None:
         raise ValueError("Payment expiration has no timezone.")
 
-    if intent.expires_at <= datetime.now(timezone.utc) + timedelta(minutes=10):
+    if intent.expires_at <= datetime.now(UTC) + timedelta(minutes=10):
         raise ValueError("Payment intent has expired or expires too soon.")
 
-    return BitcoinPayment(address=intent.address, amount_sats=btc_to_sats(intent.coin_amount))
+    return BitcoinPayment(
+        address=intent.address, amount_sats=btc_to_sats(intent.coin_amount)
+    )
 
 
 def extract_checkout_token(checkout_url: str) -> str:
@@ -53,7 +59,10 @@ def extract_checkout_token(checkout_url: str) -> str:
 
     return parts[1]
 
-def verify_intent(client: EQVPSClient, checkout_token: str, intent: PaymentIntent) -> None:
+
+def verify_intent(
+    client: EQVPSClient, checkout_token: str, intent: PaymentIntent
+) -> None:
     current = client.get_payment_intent(checkout_token, intent.id)
 
     if current.id != intent.id:

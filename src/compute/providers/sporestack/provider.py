@@ -1,15 +1,27 @@
 from decimal import Decimal
 
+from compute.models import (
+    BillingPeriod,
+    ComputeOffer,
+    ComputeServer,
+    NetworkType,
+    OperatingSystem,
+    Price,
+    Region,
+    RentalMode,
+    ServerRequest,
+    ServerStatus,
+)
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, Price, BillingPeriod, OperatingSystem, Region, ServerRequest, ComputeServer, ServerStatus, RentalMode, NetworkType
 
 from .client import SporeStackClient
-from .models import Provider, Flavor, Server, ServerLaunchRequest, BillingCycle
+from .models import BillingCycle, Flavor, Provider, Server, ServerLaunchRequest
 
 
 class SporeStackProvider(ComputeProvider):
-
-    def __init__(self, client: SporeStackClient, max_fixed_usd: Decimal = Decimal("1.00")):
+    def __init__(
+        self, client: SporeStackClient, max_fixed_usd: Decimal = Decimal("1.00")
+    ):
         self.client = client
         self.max_fixed_usd = max_fixed_usd
 
@@ -49,9 +61,13 @@ class SporeStackProvider(ComputeProvider):
         if request.offer.provider != self.name:
             raise ValueError("Offer does not belong to SporeStack.")
 
-        if request.rental_mode != RentalMode.FIXED or request.billing_period != BillingPeriod.DAILY or request.duration is None:
+        if (
+            request.rental_mode != RentalMode.FIXED
+            or request.billing_period != BillingPeriod.DAILY
+            or request.duration is None
+        ):
             raise ValueError("SporeStack currently supports fixed daily rentals only.")
-        
+
         provider = Provider(request.offer.infrastructure_provider)
 
         launch_request = ServerLaunchRequest(
@@ -63,16 +79,25 @@ class SporeStackProvider(ComputeProvider):
             days=request.duration,
             hostname=request.hostname,
             autorenew=False,
-            billing_cycle=BillingCycle.DAILY
+            billing_cycle=BillingCycle.DAILY,
         )
 
-        price = next((p for p in request.offer.prices if p.period == BillingPeriod.DAILY and p.rental_mode == RentalMode.FIXED and p.currency == "USD"), None)
+        price = next(
+            (
+                p
+                for p in request.offer.prices
+                if p.period == BillingPeriod.DAILY
+                and p.rental_mode == RentalMode.FIXED
+                and p.currency == "USD"
+            ),
+            None,
+        )
 
         if price is None:
             raise ValueError("Offer has no supported daily price.")
 
         total_cost_cents = price.amount * 100 * request.duration
-        
+
         if total_cost_cents > self.max_fixed_usd:
             raise PermissionError("Order exceeds the fixed spending limit.")
 
@@ -90,7 +115,7 @@ class SporeStackProvider(ComputeProvider):
             operating_system_id=request.operating_system_id,
             region_id=request.region_id,
             status=ServerStatus.PROVISIONING,
-            autorenew=False
+            autorenew=False,
         )
 
     def get_servers(self) -> list[ComputeServer]:
@@ -105,14 +130,22 @@ class SporeStackProvider(ComputeProvider):
     def _to_compute_offer(self, flavor: Flavor) -> ComputeOffer:
         # Daily prices are USD cents; monthly and annual prices are USD.
         prices = [
-            Price(amount=Decimal(flavor.price) / 100, period=BillingPeriod.DAILY, rental_mode=RentalMode.FIXED)
+            Price(
+                amount=Decimal(flavor.price) / 100,
+                period=BillingPeriod.DAILY,
+                rental_mode=RentalMode.FIXED,
+            )
         ]
 
         if flavor.monthly_price > 0:
-            prices.append(Price(amount=flavor.monthly_price, period=BillingPeriod.MONTHLY))
+            prices.append(
+                Price(amount=flavor.monthly_price, period=BillingPeriod.MONTHLY)
+            )
 
         if flavor.annual_price > 0:
-            prices.append(Price(amount=flavor.annual_price, period=BillingPeriod.ANNUALLY))
+            prices.append(
+                Price(amount=flavor.annual_price, period=BillingPeriod.ANNUALLY)
+            )
 
         return ComputeOffer(
             id=flavor.slug,
@@ -124,7 +157,7 @@ class SporeStackProvider(ComputeProvider):
             disk_gb=flavor.disk,
             architecture=flavor.architecture,
             bandwidth_gb=flavor.bandwidth_per_month,
-            prices=prices
+            prices=prices,
         )
 
     def _to_compute_server(self, server: Server) -> ComputeServer:
@@ -158,5 +191,5 @@ class SporeStackProvider(ComputeProvider):
             created_at=server.created_at,
             expires_at=server.expiration,
             autorenew=server.autorenew,
-            network_type=NetworkType.DEDICATED
+            network_type=NetworkType.DEDICATED,
         )

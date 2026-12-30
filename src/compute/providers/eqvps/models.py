@@ -1,11 +1,9 @@
 from datetime import datetime
+from decimal import Decimal
+from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel, Field
-
-from decimal import Decimal
-from enum import Enum
-
 
 
 class RegisterRequest(BaseModel):
@@ -24,7 +22,7 @@ class AuthResponse(BaseModel):
     token_type: Literal["Bearer"]
     token_expires_at: datetime | None = None
     token_length: int | None = None
-    
+
 
 class BillingPeriod(str, Enum):
     MONTH = "month"
@@ -85,10 +83,12 @@ class Balance(BaseModel):
     promo_balance: Decimal
     real_balance: Decimal
     promo_scope: str | None = None
-    
+
+
 class TopUpRequest(BaseModel):
     amount: Decimal = Field(ge=3)
-    
+
+
 class AddOn(BaseModel):
     available: bool
     included: bool = False
@@ -98,7 +98,8 @@ class AddOn(BaseModel):
 class AddOns(BaseModel):
     backups: AddOn
     extra_ipv4: AddOn
-    
+
+
 class OrderLimits(BaseModel):
     product: str
     plan_id: int
@@ -110,7 +111,8 @@ class OrderLimits(BaseModel):
     term_price: Decimal
     addons: AddOns
     queue_note: str | None = None
-    
+
+
 class TopUpResponse(BaseModel):
     invoice_id: str
     amount: Decimal
@@ -118,7 +120,8 @@ class TopUpResponse(BaseModel):
     gateway: str
     checkout_url: str
     message: str
-    
+
+
 class PaymentIntent(BaseModel):
     id: str
     purpose: str
@@ -141,7 +144,8 @@ class PaymentIntent(BaseModel):
 
 class PaymentIntentResponse(BaseModel):
     data: PaymentIntent
-    
+
+
 class Checkout(BaseModel):
     invoice_id: str
     status: str
@@ -155,7 +159,8 @@ class Checkout(BaseModel):
 
 class CheckoutResponse(BaseModel):
     data: Checkout
-    
+
+
 class OrderRequest(BaseModel):
     product: str = Field(min_length=1)
     os_id: int = Field(gt=0)
@@ -165,7 +170,8 @@ class OrderRequest(BaseModel):
     location: Literal["de", "fi"] | None = None
     quantity: Literal[1] = 1
     idempotency_key: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
-    
+
+
 class CancellationType(str, Enum):
     END_OF_PERIOD = "end_of_period"
     IMMEDIATE = "immediate"
@@ -175,7 +181,8 @@ class CancellationRequest(BaseModel):
     type: CancellationType = CancellationType.END_OF_PERIOD
     reason: str = Field(min_length=3)
     confirm: str | None = None
-    
+
+
 class OrderInvoice(BaseModel):
     id: str
     number: str
@@ -200,6 +207,7 @@ class ProductSummary(BaseModel):
     slug: str
     name: str
 
+
 class Order(BaseModel):
     id: str
     status: str
@@ -212,6 +220,7 @@ class Order(BaseModel):
 
 class OrdersMeta(BaseModel):
     count: int
+
 
 class OrdersResponse(BaseModel):
     data: list[Order]

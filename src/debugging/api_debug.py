@@ -3,7 +3,9 @@ import json
 from requests import Response
 
 
-def print_api_response(method: str, endpoint: str, response: Response, secret: str | None = None) -> None:
+def print_api_response(
+    method: str, endpoint: str, response: Response, secret: str | None = None
+) -> None:
     try:
         body = json.dumps(response.json(), indent=4)
     except ValueError:

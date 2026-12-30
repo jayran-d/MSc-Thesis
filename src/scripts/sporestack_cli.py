@@ -1,21 +1,22 @@
 import os
-
 from decimal import Decimal, InvalidOperation
 from getpass import getpass
 from pathlib import Path
 
-import config
 from compute.providers.sporestack.client import SporeStackClient, SporeStackError
 from compute.providers.sporestack.models import Invoice, Provider, ServerLaunchRequest
-from compute.providers.sporestack.payments import invoice_to_bitcoin_payment, verify_invoice
-from scripts.utils import prepare_mainnet_payment, confirm_payment
-
+from compute.providers.sporestack.payments import (
+    invoice_to_bitcoin_payment,
+    verify_invoice,
+)
+from scripts.utils import confirm_payment, prepare_mainnet_payment
 
 # Prevent repeat payment attempts during this CLI session.
 attempted_invoices: set[str] = set()
 
 
 # CLI helpers
+
 
 def print_header(title: str) -> None:
     print(f"\n=== {title} ===")
@@ -45,13 +46,20 @@ def select_provider(client: SporeStackClient, *, launchable: bool = False) -> Pr
 
     providers = {flavor.provider for flavor in flavors}
     if launchable:
-        providers = {flavor.provider for flavor in flavors if flavor.type == "vps" and flavor.price > 0 and flavor.provider not in (Provider.DUMMY, Provider.SPORESTACK_EU)}
+        providers = {
+            flavor.provider
+            for flavor in flavors
+            if flavor.type == "vps"
+            and flavor.price > 0
+            and flavor.provider not in (Provider.DUMMY, Provider.SPORESTACK_EU)
+        }
     providers = sorted(providers, key=lambda provider: provider.value)
 
     return select_option(providers, lambda provider: provider.value)
 
 
 # Resource discovery
+
 
 def list_providers(client: SporeStackClient) -> None:
     print_header("Available Providers")
@@ -118,6 +126,7 @@ def list_regions(client: SporeStackClient) -> None:
 
 
 # Token and invoice management
+
 
 def print_invoice(invoice: Invoice) -> None:
     print(f"Invoice ID:  {invoice.id}")
@@ -219,9 +228,15 @@ def pay_invoice(client: SporeStackClient) -> None:
 
     verify_invoice(client, invoice)
     attempted_invoices.add(invoice_id)
-    txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
+    txid = wallet.execute_payment(
+        tx,
+        payment=payment,
+        approved=True,
+        max_fee_sats=max_fee,
+        max_total_sats=max_total,
+    )
     print(f"Transaction ID: {txid}")
-    print(f"Explorer: https://mempool.space/tx/{txid}")    
+    print(f"Explorer: https://mempool.space/tx/{txid}")
     print("Check invoice status and balance before making another payment.")
 
 
@@ -234,6 +249,7 @@ def get_balance(client: SporeStackClient) -> None:
 
 
 # Server management
+
 
 def launch_server(client: SporeStackClient) -> None:
     print_header("Select Provider")
@@ -261,7 +277,11 @@ def launch_server(client: SporeStackClient) -> None:
 
     print_header("Select Operating System")
 
-    operating_systems = [os for os in client.get_operating_systems(provider) if os.minimum_disk <= flavor.disk]
+    operating_systems = [
+        os
+        for os in client.get_operating_systems(provider)
+        if os.minimum_disk <= flavor.disk
+    ]
 
     operating_system = select_option(
         operating_systems,
@@ -281,14 +301,25 @@ def launch_server(client: SporeStackClient) -> None:
     days = int(input("Rental duration in days [1]: ").strip() or "1")
 
     default_key = os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
-    ssh_key_path = Path(input(f"SSH public key path [{default_key}]: ").strip() or default_key).expanduser()
+    ssh_key_path = Path(
+        input(f"SSH public key path [{default_key}]: ").strip() or default_key
+    ).expanduser()
 
     ssh_key = ssh_key_path.read_text().strip()
 
     if not ssh_key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")):
         raise ValueError("Invalid or unsupported SSH public key.")
 
-    request = ServerLaunchRequest(provider=provider, flavor=flavor.slug, operating_system=operating_system.slug, region=region, ssh_key=ssh_key, days=days, hostname=hostname, autorenew=False)
+    request = ServerLaunchRequest(
+        provider=provider,
+        flavor=flavor.slug,
+        operating_system=operating_system.slug,
+        region=region,
+        ssh_key=ssh_key,
+        days=days,
+        hostname=hostname,
+        autorenew=False,
+    )
 
     expected_cost = Decimal(flavor.price * days) / 100
 
@@ -310,7 +341,7 @@ def launch_server(client: SporeStackClient) -> None:
     print(f"Hostname:           {hostname}")
     print(f"Rental duration:    {days} day(s)")
     print(f"SSH public key:     {ssh_key_path}")
-    print(f"Automatic renewal:  Disabled")
+    print("Automatic renewal:  Disabled")
     print(f"Estimated cost:     ${expected_cost:.2f}")
     print(f"Current balance:    ${balance_usd:.2f}")
     print(f"Estimated balance:  ${balance_usd - expected_cost:.2f}")
@@ -436,7 +467,7 @@ def print_menu() -> None:
 def main() -> None:
     token = os.getenv("SPORESTACK_TOKEN")
     debug = os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true"
-    
+
     client = SporeStackClient(token=token, debug=debug)
 
     print("Mode: LIVE SporeStack API")
@@ -469,7 +500,13 @@ def main() -> None:
 
                 print(f"\nSporeStack error: {message}")
 
-            except (ValueError, OSError, RuntimeError, InvalidOperation, PermissionError) as error:
+            except (
+                ValueError,
+                OSError,
+                RuntimeError,
+                InvalidOperation,
+                PermissionError,
+            ) as error:
                 message = str(error)
                 if client.token:
                     message = message.replace(client.token, "[REDACTED]")

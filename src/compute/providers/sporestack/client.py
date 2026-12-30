@@ -1,11 +1,22 @@
 import requests
-
 from pydantic import TypeAdapter
-
-from .models import Provider, Flavor, OperatingSystem, TokenCreateRequest, TokenTopUpRequest, TokenInvoice, Invoice, TokenBalance, ServerLaunchRequest, ServerLaunchResponse, Server, ServerList
 
 from debugging.api_debug import print_api_response
 
+from .models import (
+    Flavor,
+    Invoice,
+    OperatingSystem,
+    Provider,
+    Server,
+    ServerLaunchRequest,
+    ServerLaunchResponse,
+    ServerList,
+    TokenBalance,
+    TokenCreateRequest,
+    TokenInvoice,
+    TokenTopUpRequest,
+)
 
 BASE_URL = "https://api.sporestack.com"
 
@@ -15,7 +26,6 @@ class SporeStackError(RuntimeError):
 
 
 class SporeStackClient:
-
     def __init__(self, token: str | None = None, debug: bool = False) -> None:
         self.base_url = BASE_URL
         self.token = token
@@ -26,7 +36,9 @@ class SporeStackClient:
         url = f"{self.base_url}{endpoint}"
 
         try:
-            response = self.session.request(method=method, url=url, timeout=30, **kwargs)
+            response = self.session.request(
+                method=method, url=url, timeout=30, **kwargs
+            )
         except requests.RequestException as exc:
             message = str(exc)
 
@@ -44,7 +56,9 @@ class SporeStackClient:
             if self.token:
                 message = message.replace(self.token, "[REDACTED]")
 
-            raise SporeStackError(f"{method} request failed ({response.status_code}): {message}")
+            raise SporeStackError(
+                f"{method} request failed ({response.status_code}): {message}"
+            )
 
         if response.status_code == 204 or not response.content:
             return None
@@ -52,7 +66,9 @@ class SporeStackClient:
         try:
             return response.json()
         except ValueError:
-            raise SporeStackError("SporeStack returned an invalid JSON response.") from None
+            raise SporeStackError(
+                "SporeStack returned an invalid JSON response."
+            ) from None
 
     def _get_token(self) -> str:
         if not self.token:
@@ -72,26 +88,36 @@ class SporeStackClient:
 
         return TypeAdapter(list[Flavor]).validate_python(data)
 
-    def get_operating_systems(self, provider: Provider | None = None) -> list[OperatingSystem]:
+    def get_operating_systems(
+        self, provider: Provider | None = None
+    ) -> list[OperatingSystem]:
         params = {"provider": provider.value} if provider is not None else {}
         data = self._request("GET", "/slugs/os", params=params)
 
         return TypeAdapter(list[OperatingSystem]).validate_python(data)
 
     def get_available_regions(self, provider: Provider, flavor: str) -> list[str]:
-        data = self._request("GET", f"/availability/by-flavor/{provider.value}/{flavor}")
+        data = self._request(
+            "GET", f"/availability/by-flavor/{provider.value}/{flavor}"
+        )
 
         return TypeAdapter(list[str]).validate_python(data)
 
     def create_token(self, dollars: int, code: str | None = None) -> TokenInvoice:
         request = TokenCreateRequest(dollars=dollars, code=code)
-        data = self._request("POST", "/token", json=request.model_dump(mode="json", exclude_none=True))
+        data = self._request(
+            "POST", "/token", json=request.model_dump(mode="json", exclude_none=True)
+        )
 
         return TokenInvoice.model_validate(data)
 
     def top_up_token(self, dollars: int) -> Invoice:
         request = TokenTopUpRequest(dollars=dollars)
-        data = self._request("POST", f"/token/{self._get_token()}/add", json=request.model_dump(mode="json"))
+        data = self._request(
+            "POST",
+            f"/token/{self._get_token()}/add",
+            json=request.model_dump(mode="json"),
+        )
 
         return Invoice.model_validate(data)
 
@@ -106,7 +132,11 @@ class SporeStackClient:
         return TokenBalance.model_validate(data)
 
     def launch_server(self, request: ServerLaunchRequest) -> ServerLaunchResponse:
-        data = self._request("POST", f"/token/{self._get_token()}/servers", json=request.model_dump(mode="json"))
+        data = self._request(
+            "POST",
+            f"/token/{self._get_token()}/servers",
+            json=request.model_dump(mode="json"),
+        )
 
         return ServerLaunchResponse.model_validate(data)
 

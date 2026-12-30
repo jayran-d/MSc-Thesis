@@ -1,8 +1,7 @@
 from decimal import Decimal
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
 from .models import BitcoinPayment
-
 
 SATOSHIS_PER_BTC = 100_000_000
 
@@ -27,4 +26,6 @@ def parse_bitcoin_payment_uri(payment_uri: str) -> BitcoinPayment:
     if any(key.startswith("req-") for key in params):
         raise ValueError("Unsupported payment requirement.")
 
-    return BitcoinPayment(address=parsed.path, amount_sats=btc_to_sats(Decimal(amounts[0])))
+    return BitcoinPayment(
+        address=parsed.path, amount_sats=btc_to_sats(Decimal(amounts[0]))
+    )

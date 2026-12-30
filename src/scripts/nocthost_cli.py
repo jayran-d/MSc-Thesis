@@ -1,40 +1,42 @@
-import os
 import json
+import os
 import secrets
-from pathlib import Path
-import config
-
+from decimal import Decimal
 from getpass import getpass
+from pathlib import Path
 
 from nocthost import NoctHost, NoctHostError
 from pydantic import BaseModel, ValidationError
 
 from compute.providers.nocthost.models import (
-    RegistrationRequest,
-    LoginRequest,
-    AuthResponse,
     APIKeyRequest,
     APIKeyResponse,
-    TokenScope,
-    User,
+    AuthResponse,
     Billing,
-    ProvidersResponse,
-    PricingResponse,
+    BillingCycle,
     CurrenciesResponse,
-    DepositResponse,
-    Server,
     Deposit,
     DepositRequest,
+    DepositResponse,
+    LoginRequest,
+    PricingResponse,
+    ProvidersResponse,
     Quote,
+    RegistrationRequest,
+    Server,
     ServerLaunchRequest,
-    BillingCycle
+    TokenScope,
+    User,
 )
+from compute.providers.nocthost.payments import (
+    deposit_to_bitcoin_payment,
+    fetch_deposit,
+    fetch_deposits,
+    payment_expiration,
+    verify_deposit,
+)
+from scripts.utils import confirm_payment, prepare_mainnet_payment
 
-from compute.providers.nocthost.payments import fetch_deposit, fetch_deposits, deposit_to_bitcoin_payment, payment_expiration, verify_deposit
-
-from decimal import Decimal
-
-from scripts.utils import prepare_mainnet_payment, confirm_payment
 
 def print_response(data) -> None:
     if isinstance(data, BaseModel):
@@ -45,6 +47,7 @@ def print_response(data) -> None:
 
 # Onboarding and authentication
 
+
 def register(client: NoctHost) -> NoctHost:
     email = input("Email: ").strip()
     password = getpass("Password: ")
@@ -54,7 +57,12 @@ def register(client: NoctHost) -> NoctHost:
     if input("Confirm registration (yes/no): ").strip().lower() != "yes":
         return client
 
-    data = client.request("POST", "/auth/register", body=request.model_dump(by_alias=True, mode="json"), auth=False)
+    data = client.request(
+        "POST",
+        "/auth/register",
+        body=request.model_dump(by_alias=True, mode="json"),
+        auth=False,
+    )
 
     response = AuthResponse.model_validate(data)
 
@@ -70,7 +78,12 @@ def login(client: NoctHost) -> NoctHost:
 
     request = LoginRequest(email=email, password=password)
 
-    data = client.request("POST", "/auth/login", body=request.model_dump(by_alias=True, mode="json"), auth=False)
+    data = client.request(
+        "POST",
+        "/auth/login",
+        body=request.model_dump(by_alias=True, mode="json"),
+        auth=False,
+    )
 
     # Accounts with 2FA enabled require an additional authentication step.
     if data.get("mfaRequired"):
@@ -111,9 +124,9 @@ def create_api_key(client: NoctHost) -> NoctHost:
             TokenScope.READ,
             TokenScope.DEPLOY,
             TokenScope.DESTROY,
-            TokenScope.BILLING
+            TokenScope.BILLING,
         ],
-        max_servers=1
+        max_servers=1,
     )
 
     print("\n=== API Key Configuration ===")
@@ -123,7 +136,11 @@ def create_api_key(client: NoctHost) -> NoctHost:
         return client
 
     # NoctHost requires a login session to create account-wide API keys.
-    data = client.request("POST", "/account/api-tokens", body=request.model_dump(by_alias=True, exclude_none=True, mode="json"))
+    data = client.request(
+        "POST",
+        "/account/api-tokens",
+        body=request.model_dump(by_alias=True, exclude_none=True, mode="json"),
+    )
 
     response = APIKeyResponse.model_validate(data)
 
@@ -149,6 +166,7 @@ def get_account(client: NoctHost) -> None:
 
 
 # Billing and payments
+
 
 def get_billing(client: NoctHost) -> None:
     billing = Billing.model_validate(client.billing.get())
@@ -209,7 +227,9 @@ def create_deposit(client: NoctHost) -> Deposit | None:
     print_response(tax)
 
     if tax.get("needsCountry"):
-        raise RuntimeError("Complete your billing country information before depositing.")
+        raise RuntimeError(
+            "Complete your billing country information before depositing."
+        )
 
     sanctions_attested = None
 
@@ -217,15 +237,18 @@ def create_deposit(client: NoctHost) -> Deposit | None:
         print("\nNoctHost requires a sanctions declaration.")
         print("Review the declaration in your NoctHost dashboard first.")
 
-        if input("Have you reviewed and agreed to the declaration? (yes/no): ").strip().lower() != "yes":
+        if (
+            input("Have you reviewed and agreed to the declaration? (yes/no): ")
+            .strip()
+            .lower()
+            != "yes"
+        ):
             return None
 
         sanctions_attested = True
 
     request = DepositRequest(
-        amount_usd=amount_usd,
-        pay_currency="btc",
-        sanctions_attested=sanctions_attested
+        amount_usd=amount_usd, pay_currency="btc", sanctions_attested=sanctions_attested
     )
 
     print("\n=== Deposit Request ===")
@@ -272,13 +295,20 @@ def pay_deposit(client: NoctHost, attempted_deposits: set[str]) -> None:
 
     verify_deposit(client, deposit)
     attempted_deposits.add(deposit_id)
-    txid = wallet.execute_payment(tx, payment=payment, approved=True, max_fee_sats=max_fee, max_total_sats=max_total)
+    txid = wallet.execute_payment(
+        tx,
+        payment=payment,
+        approved=True,
+        max_fee_sats=max_fee,
+        max_total_sats=max_total,
+    )
     print(f"Transaction ID: {txid}")
     print(f"Explorer: https://mempool.space/tx/{txid}")
     print("Check deposit status before making another payment.")
 
 
 # Compute discovery
+
 
 def get_providers(client: NoctHost) -> None:
     data = client.servers.providers()
@@ -333,8 +363,18 @@ def select_quote(client: NoctHost) -> tuple[Quote, int]:
     return fetch_quote(client, provider_id, plan_id, region_id, os_id), os_id
 
 
-def fetch_quote(client: NoctHost, provider_id: str, plan_id: str, region_id: str, os_id: int) -> Quote:
-    data = client.servers.quote(plan_id=plan_id, region_id=region_id, provider_id=provider_id, os_id=os_id, billing_cycle=BillingCycle.HOURLY.value, auto_backup=False, public_ipv4=True)
+def fetch_quote(
+    client: NoctHost, provider_id: str, plan_id: str, region_id: str, os_id: int
+) -> Quote:
+    data = client.servers.quote(
+        plan_id=plan_id,
+        region_id=region_id,
+        provider_id=provider_id,
+        os_id=os_id,
+        billing_cycle=BillingCycle.HOURLY.value,
+        auto_backup=False,
+        public_ipv4=True,
+    )
     return Quote.model_validate(data)
 
 
@@ -353,6 +393,7 @@ def get_public_catalogue(client: NoctHost) -> None:
 
 
 # Server management
+
 
 def list_servers(client: NoctHost) -> None:
     data = client.servers.list()
@@ -400,14 +441,27 @@ def launch_server(client: NoctHost) -> None:
 
     hostname = input("Hostname [agent-server]: ").strip() or "agent-server"
     default_key = os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
-    key_path = Path(input(f"SSH public key path [{default_key}]: ").strip() or default_key).expanduser()
+    key_path = Path(
+        input(f"SSH public key path [{default_key}]: ").strip() or default_key
+    ).expanduser()
     ssh_key = key_path.read_text().strip()
 
     if not ssh_key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")):
         raise ValueError("Invalid or unsupported SSH public key.")
 
     # NoctHost requires a password even with SSH password login disabled.
-    request = ServerLaunchRequest(label=hostname, plan_id=quote.plan_id, region_id=quote.region_id, provider_id=quote.provider_id, os_id=os_id, password=secrets.token_urlsafe(24) + "Aa1!", ssh_key=ssh_key, ssh_password_login=False, billing_cycle=BillingCycle.HOURLY, auto_backup=False)
+    request = ServerLaunchRequest(
+        label=hostname,
+        plan_id=quote.plan_id,
+        region_id=quote.region_id,
+        provider_id=quote.provider_id,
+        os_id=os_id,
+        password=secrets.token_urlsafe(24) + "Aa1!",
+        ssh_key=ssh_key,
+        ssh_password_login=False,
+        billing_cycle=BillingCycle.HOURLY,
+        auto_backup=False,
+    )
 
     print(f"Hostname: {hostname}")
     print(f"OS ID: {os_id}")
@@ -423,12 +477,31 @@ def launch_server(client: NoctHost) -> None:
     if input("Type 'yes' to provision this server: ").strip() != "yes":
         return
 
-    current = fetch_quote(client, request.provider_id, request.plan_id, request.region_id, os_id)
+    current = fetch_quote(
+        client, request.provider_id, request.plan_id, request.region_id, os_id
+    )
     validate_quote(current, max_hourly)
-    if (current.provider_id, current.plan_id, current.region_id, current.hourly_price) != (quote.provider_id, quote.plan_id, quote.region_id, quote.hourly_price):
+    if (
+        current.provider_id,
+        current.plan_id,
+        current.region_id,
+        current.hourly_price,
+    ) != (quote.provider_id, quote.plan_id, quote.region_id, quote.hourly_price):
         raise ValueError("Quote changed. Request a new quote.")
 
-    data = client.servers.create(label=request.label, plan_id=request.plan_id, region_id=request.region_id, provider_id=request.provider_id, os_id=request.os_id, password=request.password, ssh_key=request.ssh_key, ssh_password_login=False, billing_cycle=request.billing_cycle.value, auto_backup=False, public_ipv4=True)
+    data = client.servers.create(
+        label=request.label,
+        plan_id=request.plan_id,
+        region_id=request.region_id,
+        provider_id=request.provider_id,
+        os_id=request.os_id,
+        password=request.password,
+        ssh_key=request.ssh_key,
+        ssh_password_login=False,
+        billing_cycle=request.billing_cycle.value,
+        auto_backup=False,
+        public_ipv4=True,
+    )
     print_response(Server.model_validate(data))
     print("Server launch requested. Check server status before retrying.")
 
@@ -449,6 +522,7 @@ def delete_server(client: NoctHost) -> None:
 
 
 # CLI
+
 
 def print_menu() -> None:
     print("\n========== NoctHost CLI ==========")

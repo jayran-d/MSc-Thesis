@@ -1,19 +1,23 @@
 import os
-import config
-
 from decimal import Decimal
 from pathlib import Path
 
 from nocthost import NoctHost
 
+from compute.models import (
+    BillingPeriod,
+    ComputeOffer,
+    ComputeServer,
+    Price,
+    RentalMode,
+    ServerRequest,
+)
 from compute.provider import ComputeProvider
-from compute.models import ComputeOffer, ComputeServer, ServerRequest, RentalMode, Price, BillingPeriod
-
-from compute.providers.sporestack.client import SporeStackClient
-from compute.providers.sporestack.provider import SporeStackProvider
-from compute.providers.nocthost.provider import NoctHostProvider
 from compute.providers.eqvps.client import EQVPSClient
 from compute.providers.eqvps.provider import EQVPSProvider
+from compute.providers.nocthost.provider import NoctHostProvider
+from compute.providers.sporestack.client import SporeStackClient
+from compute.providers.sporestack.provider import SporeStackProvider
 
 
 def select_option(options: list):
@@ -44,7 +48,8 @@ def list_offers(provider: ComputeProvider) -> list[ComputeOffer]:
 
     for i, offer in enumerate(offers, start=1):
         prices = ", ".join(
-            f"${price.amount}/{price.period.value}" + (" (informational)" if price.rental_mode is None else "")
+            f"${price.amount}/{price.period.value}"
+            + (" (informational)" if price.rental_mode is None else "")
             for price in offer.prices
         )
 
@@ -110,7 +115,9 @@ def print_server(server: ComputeServer) -> None:
     print(server.model_dump_json(indent=4))
 
     if server.ssh_host:
-        public_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")).expanduser()
+        public_key_path = Path(
+            os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
+        ).expanduser()
         private_key_path = public_key_path.with_suffix("")
 
         destination = server.ssh_host
@@ -162,7 +169,9 @@ def check_rental_cost(price: Price, duration: int | None) -> None:
         raise ValueError("Unsupported rental mode.")
 
     if not limit.is_finite() or limit <= 0 or cost > limit:
-        raise PermissionError("Rental exceeds the spending limit or the limit is invalid.")
+        raise PermissionError(
+            "Rental exceeds the spending limit or the limit is invalid."
+        )
 
 
 def provision_server(provider: ComputeProvider) -> None:
@@ -185,8 +194,9 @@ def provision_server(provider: ComputeProvider) -> None:
     if price.rental_mode == RentalMode.FIXED:
         duration = int(input(f"Duration ({price.period.value} periods): "))
 
-
-    ssh_key_path = Path(os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")).expanduser()
+    ssh_key_path = Path(
+        os.getenv("SSH_PUBLIC_KEY_PATH", "~/.ssh/thesis_compute.pub")
+    ).expanduser()
     ssh_public_key = ssh_key_path.read_text().strip()
 
     if not ssh_public_key:
@@ -200,7 +210,7 @@ def provision_server(provider: ComputeProvider) -> None:
         ssh_public_key=ssh_public_key,
         billing_period=price.period,
         rental_mode=price.rental_mode,
-        duration=duration
+        duration=duration,
     )
 
     print("\n=== Provisioning Request ===")
@@ -216,7 +226,9 @@ def provision_server(provider: ComputeProvider) -> None:
 
     check_rental_cost(price, duration)
 
-    allow_provisioning = os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").strip().lower() == "true"
+    allow_provisioning = (
+        os.getenv("COMPUTE_ALLOW_PROVISIONING", "false").strip().lower() == "true"
+    )
 
     if not allow_provisioning:
         print("\nLive provisioning is disabled. No server was created.")
@@ -243,7 +255,11 @@ def list_servers(provider: ComputeProvider) -> None:
         return
 
     for server in servers:
-        ssh_endpoint = f"{server.ssh_host}:{server.ssh_port}" if server.ssh_host else "No SSH endpoint"
+        ssh_endpoint = (
+            f"{server.ssh_host}:{server.ssh_port}"
+            if server.ssh_host
+            else "No SSH endpoint"
+        )
 
         print(
             f"{server.id} | "
@@ -298,20 +314,29 @@ def print_menu(provider: ComputeProvider) -> None:
 def main():
     sporestack_client = SporeStackClient(
         token=os.getenv("SPORESTACK_TOKEN"),
-        debug=os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true"
+        debug=os.getenv("SPORESTACK_DEBUG", "false").strip().lower() == "true",
     )
 
     nocthost_client = NoctHost(api_key=os.getenv("NOCTHOST_API_KEY"))
 
     eqvps_client = EQVPSClient(
         token=os.getenv("EQVPS_API_TOKEN"),
-        debug=os.getenv("EQVPS_DEBUG", "false").strip().lower() == "true"
+        debug=os.getenv("EQVPS_DEBUG", "false").strip().lower() == "true",
     )
 
     providers: list[ComputeProvider] = [
-        SporeStackProvider(sporestack_client, max_fixed_usd=Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00"))),
-        NoctHostProvider(nocthost_client, max_hourly_usd=Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05"))),
-        EQVPSProvider(eqvps_client, max_monthly_usd=Decimal(os.getenv("COMPUTE_MAX_MONTHLY_COST_USD", "0")))
+        SporeStackProvider(
+            sporestack_client,
+            max_fixed_usd=Decimal(os.getenv("COMPUTE_MAX_FIXED_COST_USD", "1.00")),
+        ),
+        NoctHostProvider(
+            nocthost_client,
+            max_hourly_usd=Decimal(os.getenv("COMPUTE_MAX_HOURLY_COST_USD", "0.05")),
+        ),
+        EQVPSProvider(
+            eqvps_client,
+            max_monthly_usd=Decimal(os.getenv("COMPUTE_MAX_MONTHLY_COST_USD", "0")),
+        ),
     ]
 
     try:

@@ -14,8 +14,8 @@ class BillingPeriod(str, Enum):
 class RentalMode(str, Enum):
     FIXED = "fixed"
     ONGOING = "ongoing"
-    
-    
+
+
 class NetworkType(str, Enum):
     NAT = "nat"
     DEDICATED = "dedicated"
@@ -56,7 +56,7 @@ class ComputeOffer(BaseModel):
 
     prices: list[Price]
     region_id: str | None = None
-    
+
     network_type: NetworkType = NetworkType.UNKNOWN
     public_ipv4: bool | None = None
     public_ipv6: bool | None = None
@@ -117,5 +117,5 @@ class ComputeServer(BaseModel):
     expires_at: int | None = None
 
     autorenew: bool | None = None
-    
+
     network_type: NetworkType = NetworkType.UNKNOWN
