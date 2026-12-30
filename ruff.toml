@@ -1,0 +1,8 @@
+extend-exclude = [".venv"]
+force-exclude = true
+
+[lint.per-file-ignores]
+"src/scripts/*_cli.py" = ["F401"]
+
+[lint]
+ignore = ["BLE001"]
